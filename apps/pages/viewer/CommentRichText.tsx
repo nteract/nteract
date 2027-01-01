@@ -61,6 +61,9 @@ import { linkDestination } from "./link-destination.ts";
 import { pagesLinkShape } from "./page-link-shape.ts";
 import { pageChits } from "./page-chits.ts";
 import { bareLinkPaste } from "./bare-links.ts";
+import { createPageMentionContext } from "./mention-context.ts";
+import { ViewerProfile } from "./ProfilePicture.tsx";
+import { wordgardMentionComponents } from "./wordgard-mentions.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
 import { registerEditor } from "./editor-focus.ts";
 import { PROSE_ENTRY_ATTRIBUTES } from "./prose-entry.ts";
@@ -121,7 +124,12 @@ const controls: readonly ToolbarControl[] = [
 function nativeConfig({
   currentPageId = () => null,
   currentProjectId = () => null,
-}: { currentPageId?: () => string | null; currentProjectId?: () => string | null } = {}) {
+  viewerPrincipal = () => null,
+}: {
+  currentPageId?: () => string | null;
+  currentProjectId?: () => string | null;
+  viewerPrincipal?: () => string | null;
+} = {}) {
   return [
     blockDoc(),
     paragraph(),
@@ -157,6 +165,12 @@ function nativeConfig({
     // and the hover card's hooks; the open Page's own links don't.
     pagesLinkShape({ currentPageId, currentProjectId }),
     pageChits({ currentPageId, currentProjectId }),
+    wordgardMentionComponents({
+      mentions: createPageMentionContext(currentPageId, {
+        viewerPrincipal,
+        inComment: true,
+      }),
+    }),
   ];
 }
 
@@ -193,6 +207,7 @@ export function CommentRichText({
   const compartment = useRef(GardState.Compartment.define());
   const currentPageId = useContext(CurrentPage);
   const currentProjectId = useContext(CurrentProject);
+  const viewerPrincipal = useContext(ViewerProfile)?.principal ?? null;
   const latest = useRef({
     value,
     onChange,
@@ -202,6 +217,7 @@ export function CommentRichText({
     onUploadingChange,
     currentPageId,
     currentProjectId,
+    viewerPrincipal,
   });
   latest.current = {
     value,
@@ -212,6 +228,7 @@ export function CommentRichText({
     onUploadingChange,
     currentPageId,
     currentProjectId,
+    viewerPrincipal,
   };
   const lastValue = useRef(value);
 
@@ -332,6 +349,7 @@ export function CommentRichText({
         ...nativeConfig({
           currentPageId: () => latest.current.currentPageId,
           currentProjectId: () => latest.current.currentProjectId,
+          viewerPrincipal: () => latest.current.viewerPrincipal,
         }),
         uploadPreviews,
         Wordgard.domEventHandler("paste", (event) => acceptImages(imageFiles(event.clipboardData))),
@@ -582,8 +600,13 @@ export function CommentContent({ message, source }: CommentContentProps) {
   const mount: import("react").RefObject<HTMLDivElement | null> = useRef(null);
   const currentPageId = useContext(CurrentPage);
   const currentProjectId = useContext(CurrentProject);
-  const current = useRef({ pageId: currentPageId, projectId: currentProjectId });
-  current.current = { pageId: currentPageId, projectId: currentProjectId };
+  const viewerPrincipal = useContext(ViewerProfile)?.principal ?? null;
+  const current = useRef({
+    pageId: currentPageId,
+    projectId: currentProjectId,
+    viewerPrincipal,
+  });
+  current.current = { pageId: currentPageId, projectId: currentProjectId, viewerPrincipal };
   const unavailable = message.content_error === "rich_text_unavailable";
   const [problem, setProblem] = useState(false);
   useEffect(() => {
@@ -600,6 +623,7 @@ export function CommentContent({ message, source }: CommentContentProps) {
           ...nativeConfig({
             currentPageId: () => current.current.pageId,
             currentProjectId: () => current.current.projectId,
+            viewerPrincipal: () => current.current.viewerPrincipal,
           }),
           ...permissions(false),
           Wordgard.editorAttributes.of({ class: "wordgard-document" }),

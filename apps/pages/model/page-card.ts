@@ -32,6 +32,7 @@
 // a rich card that has no current picture (viewer/card-backfill-offers.ts).
 import { surfaceRead } from "./page-surface-read.ts";
 import { readKind } from "./native-read.ts";
+import { isMentionComponent } from "./component-catalog.ts";
 import { PagesLink } from "./wordgard-doc.ts";
 import { orderedBlockIds } from "./order.ts";
 import { renderNode } from "./page-preview.ts";
@@ -260,7 +261,8 @@ export function showsContent(node: unknown): boolean {
 
 /**
  * Whether card content holds Mermaid, a dataframe, a view, an image or a
- * trusted component: what only a picture shows.
+ * data component: what only a picture shows. Mention chits draw neutrally
+ * without needing a stored picture.
  */
 export function holdsRich(content: unknown): boolean {
   if (!Array.isArray(content)) return false;
@@ -268,7 +270,7 @@ export function holdsRich(content: unknown): boolean {
     const attrs = content[1] as Record<string, unknown>;
     if (
       attrs["data-card-placeholder"] ||
-      attrs["data-component"] ||
+      (attrs["data-component"] && !isMentionComponent(String(attrs["data-component"]))) ||
       attrs["data-language"] === "mermaid"
     )
       return true;

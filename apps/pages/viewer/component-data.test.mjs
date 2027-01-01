@@ -12,6 +12,9 @@ import { componentView$, drawComponent } from "./wordgard-components.ts";
 import { createLocalViewState } from "./local-view-state.ts";
 import { clearLocalView, patchLocalView } from "./local-view-state-view.ts";
 import { channelStateKey } from "../shared/view-state.ts";
+import { ProfileClient } from "./profile-client.ts";
+import { createPageMentionContext } from "./mention-context.ts";
+import { agentPictureKey } from "../shared/agent-avatars.ts";
 
 test("a channel Stat follows only its live numeric value, including zero and reset", () => {
   const stateDoc$ = new BehaviorSubject(undefined);
@@ -308,4 +311,103 @@ test("inline channel components follow a viewer's tab-local overlay and snap bac
   sub.unsubscribe();
 
   assert.deepEqual(seen, ["waiting", "North", "South", "West"]);
+});
+
+test("User and Agent mention components draw neutrally without context and scope resolution strictly per Page", async () => {
+  const userComp = { name: "User", attrs: { id: "user:kilo:ada" } };
+  const agentComp = { name: "Agent", attrs: { slug: "laptop", owner: "user:kilo:ada" } };
+
+  // Without a MentionContext (cards, render-page), mentions draw immediately as neutral `drawn` chits.
+  const neutralUser = [];
+  componentView$(userComp, null).subscribe((v) => neutralUser.push(v));
+  assert.equal(neutralUser.length, 1);
+  assert.equal(neutralUser[0].state, "drawn");
+  assert.equal(neutralUser[0].shape.text, "@user");
+  assert.equal(neutralUser[0].shape.self, false);
+  assert.equal(neutralUser[0].shape.resolved, false);
+
+  const neutralAgent = [];
+  componentView$(agentComp, null).subscribe((v) => neutralAgent.push(v));
+  assert.equal(neutralAgent[0].state, "drawn");
+  assert.equal(neutralAgent[0].shape.text, "@laptop");
+
+  // With a per-Page ProfileClient context: Page A resolves Ada and Laptop Bot,
+  // while Page B does NOT inherit Page A's cached profile.
+  const client = new ProfileClient({ indexedDB: null });
+  const adaKey = "a".repeat(32);
+  const laptopKey = agentPictureKey("user:kilo:ada", "laptop");
+  await client.fetchPageProfiles("page-a", {
+    fetchFn: async () =>
+      new Response(
+        JSON.stringify({
+          subjects: { "user:user:kilo:ada": adaKey },
+          profiles: {
+            [adaKey]: {
+              displayName: "Ada Lovelace",
+              imageUrl: "https://avatars.example/ada.png",
+              version: 1,
+            },
+          },
+          agentProfiles: {
+            [laptopKey]: {
+              displayName: "Laptop Bot",
+              icon: "bot",
+              avatarUrl: "/api/agent-avatars/av_AbCdEfGhIjKlMnOpQrStUv",
+            },
+          },
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      ),
+  });
+
+  const ctxA = createPageMentionContext(() => "page-a", {
+    client,
+    viewerPrincipal: () => "user:kilo:ada",
+    inComment: true,
+  });
+  const ctxB = createPageMentionContext(() => "page-b", {
+    client,
+    viewerPrincipal: () => "user:kilo:ada",
+    inComment: false,
+  });
+
+  const viewsA = [];
+  const subA = componentView$(userComp, null, { mentions: ctxA }).subscribe((v) => viewsA.push(v));
+  assert.equal(viewsA.at(-1).shape.text, "Ada Lovelace");
+  assert.equal(viewsA.at(-1).shape.self, true);
+  assert.equal(viewsA.at(-1).shape.resolved, true);
+  subA.unsubscribe();
+
+  const agentViewsA = [];
+  const subAgentA = componentView$(agentComp, null, { mentions: ctxA }).subscribe((v) =>
+    agentViewsA.push(v),
+  );
+  assert.equal(agentViewsA.at(-1).shape.text, "Laptop Bot");
+  assert.equal(agentViewsA.at(-1).shape.imageUrl, "/api/agent-avatars/av_AbCdEfGhIjKlMnOpQrStUv");
+  subAgentA.unsubscribe();
+
+  // Page B has never authorized Ada, so even though Ada is in `client.profiles`, Page B stays unresolved.
+  const viewsB = [];
+  const subB = componentView$(userComp, null, { mentions: ctxB }).subscribe((v) => viewsB.push(v));
+  assert.equal(viewsB.at(-1).shape.text, "@user");
+  assert.equal(viewsB.at(-1).shape.resolved, false);
+  assert.equal(viewsB.at(-1).shape.self, false);
+  subB.unsubscribe();
+
+  // After a replacement fetch on Page A drops Ada (member removed), Page A immediately reverts to @user.
+  const viewsRemoval = [];
+  const subRemoval = componentView$(userComp, null, { mentions: ctxA }).subscribe((v) =>
+    viewsRemoval.push(v),
+  );
+  assert.equal(viewsRemoval.at(-1).shape.text, "Ada Lovelace");
+  await client.fetchPageProfiles("page-a", {
+    fetchFn: async () =>
+      new Response(JSON.stringify({ subjects: {}, profiles: {} }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      }),
+  });
+  assert.equal(viewsRemoval.at(-1).shape.text, "@user");
+  assert.equal(viewsRemoval.at(-1).shape.resolved, false);
+  subRemoval.unsubscribe();
 });

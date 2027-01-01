@@ -23,6 +23,7 @@ import { isAgentAuthor } from "../model/comment-actor.ts";
 import { agentPictureKey, agentProfileLabel, agentProfileSlug } from "../shared/agent-avatars.ts";
 import { withRegisteredAgentProfile } from "./agent-profiles-store.ts";
 import { commentThreads } from "../model/comments-doc.ts";
+import { collectDocumentMentions } from "../model/mention-refs.ts";
 import { listSources, readSource } from "../model/sources-doc.ts";
 import { boundVersion } from "../model/view-doc.ts";
 import { DATAFRAME_MEDIA_TYPES, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
@@ -83,6 +84,8 @@ import {
 } from "./sharing.ts";
 import { resolveOrganizationMember } from "./organization-members.ts";
 import { pageRelation, pageState } from "./access.ts";
+import { memberRow } from "./authz.ts";
+import { PROFILE_NAMESPACE, profileSubjectKey, readProfilesByKeys } from "./profiles-store.ts";
 import { PREVIEW_READ, PREVIEW_MANAGE, publicationHost } from "./published-preview.ts";
 import type { ContentActivity } from "./content-activity.ts";
 import type { PageCardWriter } from "./page-card-writer.ts";
@@ -354,30 +357,182 @@ const MAX_PROFILE_SUBJECTS = 200;
  * from visible (non-deleted) comments on this Page, bounded to
  * `MAX_PROFILE_SUBJECTS`.
  */
-async function pageProfileSubjects(
-  host: PageRouterHost,
-): Promise<{ authors: string[]; principals: string[]; actors: string[] }> {
-  const principals = new Set<string>();
-  const actors = new Set<string>();
-  const canAdd = () => principals.size + actors.size < MAX_PROFILE_SUBJECTS;
+const MENTION_READER_ROLES = new Set(["viewer", "commenter", "editor", "owner"]);
+const MAX_MENTION_AGENT_PROFILES = 50;
 
-  await host.loadComments();
-  threads: for (const thread of Object.values(commentThreads(host.commentsView()))) {
+/**
+ * Principals authorized to resolve as `<User id="..." />` on this Page:
+ * owner, active direct ACL members, and visible comment authors. Never
+ * returned whole — callers always intersect with mentioned IDs so no reader
+ * can enumerate the Page's member roster.
+ */
+function authorizedMentionPrincipals(
+  host: PageRouterHost,
+  commentsDoc: Parameters<typeof commentThreads>[0],
+): { authorized: Set<string>; fallbackNames: Map<string, string> } {
+  const authorized = new Set<string>();
+  const fallbackNames = new Map<string, string>();
+  if (typeof host.metadata?.owner === "string" && host.metadata.owner) {
+    authorized.add(host.metadata.owner);
+  }
+  const members = host.metadata?.acl?.members;
+  if (members && typeof members === "object") {
+    for (const principal of Object.keys(members)) {
+      const role = memberRow(members, principal)?.role;
+      if (typeof role === "string" && MENTION_READER_ROLES.has(role)) {
+        authorized.add(principal);
+      }
+    }
+  }
+  for (const thread of Object.values(commentThreads(commentsDoc))) {
     for (const message of Object.values(thread.messages)) {
       if (message.deletedAt) continue;
       const author = message.author;
-      if (typeof author?.principal === "string" && author.principal.length > 0 && canAdd()) {
-        principals.add(author.principal);
+      if (typeof author?.principal === "string" && author.principal.length > 0) {
+        authorized.add(author.principal);
+        if (
+          !isAgentAuthor(author) &&
+          typeof author.displayName === "string" &&
+          author.displayName.trim() &&
+          !fallbackNames.has(author.principal)
+        ) {
+          fallbackNames.set(author.principal, author.displayName.trim());
+        }
       }
-      if (typeof author?.actor?.id === "string" && author.actor.id.length > 0 && canAdd()) {
+    }
+  }
+  return { authorized, fallbackNames };
+}
+
+/**
+ * Resolves display names for `<User id="..." />` principals mentioned in a
+ * `read_page` / `list_page_comments` payload, strictly intersected with
+ * principals authorized on this Page.
+ */
+async function resolvePageMentionProfiles(
+  host: PageRouterHost,
+  wanted: readonly string[],
+): Promise<Record<string, string>> {
+  const commentsDoc = host.commentsView();
+  const { authorized, fallbackNames } = authorizedMentionPrincipals(host, commentsDoc);
+  const allowed = [...new Set(wanted)].filter((id) => authorized.has(id));
+  if (!allowed.length) return {};
+
+  const out: Record<string, string> = {};
+  if (host.env.DB) {
+    try {
+      const keys = await Promise.all(
+        allowed.map((principal) => profileSubjectKey(PROFILE_NAMESPACE.USER, principal)),
+      );
+      const found = await readProfilesByKeys(host.env.DB, keys);
+      for (let i = 0; i < allowed.length; i++) {
+        const displayName = found.get(keys[i])?.displayName?.trim();
+        if (displayName) out[allowed[i]] = displayName;
+      }
+    } catch {
+      // Fall back to known comment-author display names if D1 is unavailable.
+    }
+  }
+  for (const principal of allowed) {
+    if (!out[principal]) {
+      const fallback = fallbackNames.get(principal);
+      if (fallback) out[principal] = fallback;
+    }
+  }
+  return out;
+}
+
+async function pageProfileSubjects(
+  host: PageRouterHost,
+  readerPrincipal?: string,
+): Promise<{
+  authors: string[];
+  principals: string[];
+  actors: string[];
+  agentProfiles?: Array<{ principal: string; slug: string }>;
+}> {
+  const commentPrincipals = new Set<string>();
+  const actors = new Set<string>();
+  const commentAgentKeys = new Set<string>();
+
+  await host.documentReady();
+  await host.loadComments();
+  const commentsDoc = host.commentsView();
+  const pageDoc = host.handle ? pageDocument(host.handle.doc()) : null;
+
+  for (const thread of Object.values(commentThreads(commentsDoc))) {
+    for (const message of Object.values(thread.messages)) {
+      if (message.deletedAt) continue;
+      const author = message.author;
+      if (typeof author?.principal === "string" && author.principal.length > 0) {
+        commentPrincipals.add(author.principal);
+      }
+      if (typeof author?.actor?.id === "string" && author.actor.id.length > 0) {
         actors.add(normalizeAgentId(author.actor.id));
       }
-      if (!canAdd()) break threads;
+      if (isAgentAuthor(author) && typeof author?.principal === "string") {
+        const label = agentProfileLabel({
+          agentName: author.agent?.name,
+          driver: author.driver,
+        });
+        const slug = agentProfileSlug(label);
+        const key = slug ? agentPictureKey(author.principal, slug) : null;
+        if (key) commentAgentKeys.add(key);
+      }
+    }
+  }
+
+  const mentions = collectDocumentMentions(pageDoc, commentsDoc);
+  const { authorized } = authorizedMentionPrincipals(host, commentsDoc);
+  const mentionedAuthorized: string[] = [];
+  for (const principal of mentions.users) {
+    if (authorized.has(principal) && !commentPrincipals.has(principal)) {
+      mentionedAuthorized.push(principal);
+    }
+  }
+
+  // Reserve room for mentioned subjects so active comment threads don't starve
+  // inline `<User />` chits within `MAX_PROFILE_SUBJECTS`.
+  const principals = new Set<string>();
+  const keptActors: string[] = [];
+  const mentionReserve = Math.min(mentionedAuthorized.length, 50);
+  const authorCap = Math.max(0, MAX_PROFILE_SUBJECTS - mentionReserve);
+  for (const principal of commentPrincipals) {
+    if (principals.size >= authorCap) break;
+    principals.add(principal);
+  }
+  for (const principal of mentionedAuthorized) {
+    if (principals.size >= MAX_PROFILE_SUBJECTS) break;
+    principals.add(principal);
+  }
+  for (const principal of commentPrincipals) {
+    if (principals.size >= MAX_PROFILE_SUBJECTS) break;
+    principals.add(principal);
+  }
+  for (const actor of actors) {
+    if (principals.size + keptActors.length >= MAX_PROFILE_SUBJECTS) break;
+    keptActors.push(actor);
+  }
+
+  // Admit `<Agent slug="..." owner="..." />` lookups only for the reader's own
+  // agents or agents that visibly wrote in this Page's comments (no private
+  // registry probing across accounts).
+  const agentProfiles: Array<{ principal: string; slug: string }> = [];
+  for (const { owner, slug } of mentions.agents.values()) {
+    if (agentProfiles.length >= MAX_MENTION_AGENT_PROFILES) break;
+    const key = agentPictureKey(owner, slug);
+    if (owner === readerPrincipal || (key && commentAgentKeys.has(key))) {
+      agentProfiles.push({ principal: owner, slug });
     }
   }
 
   const authors = [...principals];
-  return { authors, principals: authors, actors: [...actors] };
+  return {
+    authors,
+    principals: authors,
+    actors: keptActors,
+    ...(agentProfiles.length && { agentProfiles }),
+  };
 }
 
 export async function run(
@@ -866,7 +1021,7 @@ export async function run(
     if (url.pathname === "/internal/comment-authors") {
       const args = await pageArguments(request);
       if (args.all === true) {
-        return json(await pageProfileSubjects(host));
+        return json(await pageProfileSubjects(host, identity.principal));
       }
       const { principals = [], agents = [] } = args;
       if (
@@ -1364,6 +1519,7 @@ export async function run(
           libraries: standardImports,
           getPresence: (doc) => host.activityState().read(doc, { excludeAgent: identity }),
           commentsDoc: host.commentsView(),
+          resolveMentionProfiles: (wanted) => resolvePageMentionProfiles(host, wanted),
           sourcesDoc: host.sourcesView(),
           stateDoc: host.stateDoc(),
           datasetSummary: (assetId) => host.datasetSummary(assetId),

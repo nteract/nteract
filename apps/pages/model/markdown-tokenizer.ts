@@ -4,7 +4,12 @@
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
-import { COMPONENT_TAG, formatComponentParam, parseComponentTag } from "./component-nodes.ts";
+import {
+  COMPONENT_TAG,
+  MENTION_COMPONENT_TAG,
+  formatComponentParam,
+  parseComponentTag,
+} from "./component-nodes.ts";
 import MarkdownIt from "markdown-it";
 import { DEFAULT_HIGHLIGHT, normalizeHighlight, normalizeTextColor, safeUrl } from "./marks.ts";
 
@@ -304,9 +309,9 @@ tokenizer.inline.ruler.before(
   "html_inline",
   "pages_component",
   (state: InlineState, silent: boolean) => {
-    if (state.env.commentBody) return false;
     if (state.src.charCodeAt(state.pos) !== 0x3c) return false;
-    const match = COMPONENT_TAG.exec(state.src.slice(state.pos));
+    const tagRe = state.env.commentBody ? MENTION_COMPONENT_TAG : COMPONENT_TAG;
+    const match = tagRe.exec(state.src.slice(state.pos));
     if (!match) return false;
     if (!silent) {
       const parsed = parseComponentTag(match[0]);

@@ -82,9 +82,15 @@ export function commentDraftText(spans: readonly CommentSpan[] | null | undefine
   for (const span of spans ?? []) {
     if (span.type === "text") text += span.value;
     else if (span.value?.isEmbed) {
+      const type = markerType(span.value);
       const attrs = span.value.attrs as Record<string, unknown> | undefined;
-      if (markerType(span.value) === "image") text += String(attrs?.alt ?? "");
-      else text += "\n";
+      if (type === "image") text += String(attrs?.alt ?? "");
+      else if (type === "component") {
+        const name = attrs?.name !== undefined ? String(attrs.name) : "";
+        const slug = attrs?.slug !== undefined ? String(attrs.slug) : "";
+        if (name === "Agent" && slug) text += `@${slug}`;
+        else if (name === "User") text += "@user";
+      } else text += "\n";
     } else if (text) text += "\n";
   }
   return text;

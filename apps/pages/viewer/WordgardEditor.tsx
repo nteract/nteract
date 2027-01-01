@@ -150,6 +150,7 @@ import {
 import { wordgardWidgets, wordgardCodeLanguages } from "./wordgard-widgets.ts";
 import { wordgardDataframes } from "./wordgard-dataframes.ts";
 import { wordgardComponents } from "./wordgard-components.ts";
+import { createPageMentionContext } from "./mention-context.ts";
 import { storedBinding } from "./dataframe-binding.ts";
 import { COMMENT_ACCESS_EVENT } from "./embed-discussion.ts";
 import { wordgardImages } from "./wordgard-images.ts";
@@ -750,6 +751,9 @@ export function WordgardEditor(props: WordgardEditorProps) {
                 ).pipe(finalize(viewState.demand())),
               )
             : null,
+          mentions: createPageMentionContext(() => replica.doc.page_id ?? null, {
+            viewerPrincipal: () => replica.identity?.principal ?? null,
+          }),
         }),
         // Every view node draws its chart from the Page's view and source
         // documents; the chart chunk loads near the viewport. Each embed

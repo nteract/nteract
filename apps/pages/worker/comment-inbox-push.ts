@@ -32,8 +32,9 @@ import { WRITER_LIMITS } from "../model/author.ts";
 import { normalizeIconName } from "../model/icon-catalog.ts";
 import { actorKey } from "../model/comment-actor.ts";
 import { byCreated, createdOrder } from "../model/comment-order.ts";
-import { commentBodyProjection } from "../model/comment-read.ts";
+import { commentBodyProjection, commentPreviewText } from "../model/comment-read.ts";
 import { commentThreads } from "../model/comments-doc.ts";
+import { collectSpanMentions } from "../model/mention-refs.ts";
 import { markerType } from "../model/node-registry.ts";
 import { extractMentionsFromText } from "../shared/mentions.ts";
 import { memberRow, pageState } from "./authz.ts";
@@ -56,7 +57,7 @@ export const COMMENT_INBOX_PUSH_KEY = "host/comment-inbox-push";
 
 /** Bumped when inboxThreads changes what a row holds, so every host takes a
  * new push revision and every inbox takes the new rows. */
-export const COMMENT_INBOX_BUILDER_VERSION = 3;
+export const COMMENT_INBOX_BUILDER_VERSION = 4;
 
 /**
  * - `threads`: the most rows one push carries.
@@ -110,6 +111,7 @@ export type InboxRow = {
 /** A row as the host builds it (inboxThreads). */
 export type InboxThread = InboxRow & {
   participants: string[];
+  mentionedUsers?: string[];
   newest: { counter: number; actor: string };
 };
 /** A row as one recipient is sent it. */
@@ -166,15 +168,17 @@ function rowAuthor(author: import("../model/comments-doc.ts").CommentAuthor): In
   };
 }
 
-const preview = (message: Parameters<typeof commentBodyProjection>[0]) =>
-  line(commentBodyProjection(message).body, COMMENT_INBOX_BOUNDS.text);
+const preview = (message: Parameters<typeof commentPreviewText>[0]) =>
+  line(commentPreviewText(message), COMMENT_INBOX_BOUNDS.text);
 
 /**
- * Normalized `@handle` mentions from a comment message's prose, skipping code
- * blocks, inline code spans, and hyperlinks.
+ * Normalized `@handle` mentions from a comment message's prose and own-agent
+ * `<Agent slug="..." owner="..." />` embeds, skipping code blocks, inline code
+ * spans, and hyperlinks.
  */
 export function extractCommentMentions(
   message: Parameters<typeof commentBodyProjection>[0],
+  authorPrincipal?: string,
 ): string[] {
   try {
     const spans = A.spans(message, ["richText"]);
@@ -190,7 +194,18 @@ export function extractCommentMentions(
       if (span.marks?.code || span.marks?.link) chunks.push("/");
       else chunks.push(span.value);
     }
-    return extractMentionsFromText(chunks.join(""), COMMENT_INBOX_BOUNDS.mentions);
+    const found = extractMentionsFromText(chunks.join(""), COMMENT_INBOX_BOUNDS.mentions);
+    const seen = new Set(found);
+    if (authorPrincipal && found.length < COMMENT_INBOX_BOUNDS.mentions) {
+      const embeds = collectSpanMentions(spans);
+      for (const { owner, slug } of embeds.agents.values()) {
+        if (owner !== authorPrincipal || seen.has(slug)) continue;
+        seen.add(slug);
+        found.push(slug);
+        if (found.length >= COMMENT_INBOX_BOUNDS.mentions) break;
+      }
+    }
+    return found;
   } catch {
     return extractMentionsFromText(
       commentBodyProjection(message).body,
@@ -242,17 +257,24 @@ export function inboxThreads(commentsDoc: unknown, page?: PageDoc): InboxThread[
     if (!last) continue;
     const actors = new Map<string, InboxAuthor>();
     const participants = new Set<string>();
-    for (const { author } of messages) {
+    const mentioned = { users: new Set<string>(), agents: new Map() };
+    for (const { author, message } of messages) {
       if (author.principal) participants.add(author.principal);
       const key = actorKey(author);
       if (!actors.has(key)) actors.set(key, author);
+      try {
+        collectSpanMentions(A.spans(message, ["richText"]), mentioned);
+      } catch {
+        // Legacy or unreadable richText produces no structured mentions.
+      }
     }
+    const mentionedUsers = [...mentioned.users].sort();
     const context = page && selectionContext(page, thread.target, { tables });
     const quote =
       context?.status === "attached" && context.table
         ? tableCommentPreview(context.table, context.text)
         : thread.target?.quote;
-    const mentions = extractCommentMentions(last.message);
+    const mentions = extractCommentMentions(last.message, last.author.principal);
     rows.push({
       thread_id,
       status: String(thread.status?.value) === "resolved" ? "resolved" : "open",
@@ -268,6 +290,7 @@ export function inboxThreads(commentsDoc: unknown, page?: PageDoc): InboxThread[
         ...(mentions.length && { mentions }),
       },
       participants: [...participants].sort(),
+      ...(mentionedUsers.length && { mentionedUsers }),
       newest: last.order,
     });
   }
@@ -317,6 +340,19 @@ export function inboxRecipients(
         (typeof role !== "string" || !READER_ROLES.has(role));
       if (!revoked) recipients.push({ principal, source: "shared" });
     }
+  // Mentioned non-authors fail closed: only an explicit active direct ACL
+  // member receives a push, so a forged `<User id="..." />` tag never pushes
+  // comment text to an ungranted account.
+  for (const thread of threads)
+    for (const principal of thread.mentionedUsers ?? []) {
+      if (recipients.length >= COMMENT_INBOX_BOUNDS.recipients) return recipients;
+      if (seen.has(principal)) continue;
+      seen.add(principal);
+      const role =
+        members && Object.hasOwn(members, principal) ? memberRow(members, principal)?.role : null;
+      if (typeof role === "string" && READER_ROLES.has(role))
+        recipients.push({ principal, source: "shared" });
+    }
   return recipients;
 }
 
@@ -365,17 +401,20 @@ export function inboxPush(
   },
   { principal, source }: InboxRecipient,
 ): InboxPush {
-  const rows =
-    source === "owned"
-      ? threads
-      : threads.filter((thread) => thread.participants.includes(principal));
+  const involved = (thread: InboxThread) =>
+    thread.participants.includes(principal) || Boolean(thread.mentionedUsers?.includes(principal));
+  const rows = source === "owned" ? threads : threads.filter(involved);
   const encoder = new TextEncoder();
 
   const sent: InboxWireThread[] = [];
   let bytes = 0;
-  for (const { participants, newest: _newest, ...row } of rows) {
+  for (const { participants, mentionedUsers, newest: _newest, ...row } of rows) {
     if (sent.length === COMMENT_INBOX_BOUNDS.threads) break;
-    const wire = { ...row, participating: participants.includes(principal) };
+    const wire = {
+      ...row,
+      participating:
+        participants.includes(principal) || Boolean(mentionedUsers?.includes(principal)),
+    };
     bytes += encoder.encode(JSON.stringify(wire)).length;
     if (bytes > COMMENT_INBOX_BOUNDS.bytes) break;
     sent.push(wire);

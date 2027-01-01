@@ -22,10 +22,13 @@ import {
 import {
   componentProblem,
   isKnownComponent,
+  isMentionComponent,
   type PageComponent,
 } from "../model/component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
 import { channelValue } from "../shared/view-state.ts";
+import type { PageMentionContext } from "./mention-context.ts";
+import { buildMentionShape, drawMentionComponent, mentionView$ } from "./wordgard-mentions.ts";
 import type { StateDocStream } from "./wordgard-views.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
@@ -83,10 +86,12 @@ export function componentView$(
     near$ = of(true),
     decoder = loadDecoder,
     stateDoc$ = null,
+    mentions = null,
   }: {
     near$?: Observable<unknown>;
     decoder?: () => Promise<Decode>;
     stateDoc$?: StateDocStream | null;
+    mentions?: PageMentionContext | null;
   } = {},
 ): Observable<ComponentView> {
   const { name, attrs } = component;
@@ -95,6 +100,9 @@ export function componentView$(
   // Drawing without an attribute this build can't read could show a wrong value.
   if (componentProblem(component))
     return of(unavailable(`This ${name} uses options this version of Pages can't read.`));
+  if (isMentionComponent(name)) {
+    return mentionView$(component, mentions);
+  }
   if (Object.hasOwn(attrs, "channel")) {
     const { channel, format } = attrs;
     if (!stateDoc$) return of(unavailable("This preview can't read shared state."));
@@ -221,11 +229,18 @@ export function sparklineSvg({ type, points }: SparklineShape): SVGSVGElement {
 export function drawComponent(dom: HTMLElement, component: PageComponent, view: ComponentView) {
   dom.dataset.state = view.state;
   dom.dataset.component = component.name;
+  delete dom.dataset.mention;
+  delete dom.dataset.self;
+  delete dom.dataset.resolved;
   if (view.state === "waiting") {
     dom.replaceChildren();
     dom.setAttribute("role", "img");
     dom.setAttribute("aria-label", `${component.name} loading`);
     dom.removeAttribute("title");
+    return;
+  }
+  if (view.state === "drawn" && view.shape.kind === "mention") {
+    drawMentionComponent(dom, component, view.shape);
     return;
   }
   const label = view.state === "drawn" ? view.shape.label : view.message;
@@ -255,6 +270,7 @@ type WidgetValue = {
   sources: PageSourceStore | null;
   eager: boolean;
   stateDoc$: StateDocStream | null;
+  mentions: PageMentionContext | null;
 };
 const live: WeakMap<Node, import("rxjs").Subscription> = new WeakMap();
 
@@ -263,15 +279,24 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     a.param === b.param &&
     a.sources === b.sources &&
     a.eager === b.eager &&
-    a.stateDoc$ === b.stateDoc$,
-  render({ param }) {
+    a.stateDoc$ === b.stateDoc$ &&
+    a.mentions === b.mentions,
+  render({ param, mentions }) {
     const dom = document.createElement("span");
     dom.className = "pages-component-figure";
     const component = parseComponentParam(param);
-    if (component) drawComponent(dom, component, { state: "waiting" });
+    if (component) {
+      drawComponent(
+        dom,
+        component,
+        isMentionComponent(component.name)
+          ? { state: "drawn", shape: buildMentionShape(component, mentions) }
+          : { state: "waiting" },
+      );
+    }
     return dom;
   },
-  connect({ param, sources, eager, stateDoc$ }, node) {
+  connect({ param, sources, eager, stateDoc$, mentions }, node) {
     const dom = node as HTMLElement;
     const component = parseComponentParam(param);
     if (!component || live.has(dom)) return;
@@ -279,7 +304,9 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
       dom,
       componentView$(component, sources, {
         stateDoc$,
-        near$: eager ? of(true) : near$(dom, observeNearViewport),
+        mentions,
+        near$:
+          eager || isMentionComponent(component.name) ? of(true) : near$(dom, observeNearViewport),
       }).subscribe((view) => {
         // Moving the node reconnects it: keep its drawing while it waits.
         if (view.state === "waiting" && dom.dataset.state === "drawn") return;
@@ -293,13 +320,19 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
   },
 });
 
-/** Editor config that draws inline components from Page sources or shared channels.
+/** Editor config that draws inline components from Page sources, shared channels, or Page profiles.
  * `eager` reads them at once, for a shell nobody scrolls. */
 export const wordgardComponents = ({
   sources = null,
   eager = false,
   stateDoc$ = null,
-}: { sources?: PageSourceStore | null; eager?: boolean; stateDoc$?: StateDocStream | null } = {}) =>
+  mentions = null,
+}: {
+  sources?: PageSourceStore | null;
+  eager?: boolean;
+  stateDoc$?: StateDocStream | null;
+  mentions?: PageMentionContext | null;
+} = {}) =>
   Decoration.Tag.shape.derived(
     InlineComponent,
     () => (tag) => {
@@ -313,7 +346,7 @@ export const wordgardComponents = ({
           ...(weight ? { "data-weight": weight } : {}),
           ...(color ? { "data-pages-icon-color": color } : {}),
         },
-        [componentWidget.of({ param, sources, eager, stateDoc$ })],
+        [componentWidget.of({ param, sources, eager, stateDoc$, mentions })],
       );
     },
     { atom: true },
