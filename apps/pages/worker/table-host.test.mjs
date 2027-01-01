@@ -274,13 +274,18 @@ test("an idempotent replay of a create whose receipt predates page_id replays fo
   const table_id = await w.make("ada", A, { ...body });
   assert.ok(table_id.startsWith("tbl_"));
   const host = w.tables.get(table_id);
-  const [row] = host.ctx.storage.sql.exec("SELECT key, digest FROM receipts").toArray();
   const legacyDigest = await fingerprint(
     "/internal/table/create",
-    { nonce: body.nonce, title: body.title, columns: body.columns, upsert_rows: body.upsert_rows },
+    { title: body.title, columns: body.columns, upsert_rows: body.upsert_rows },
     { principal: "ada" },
   );
-  host.ctx.storage.sql.exec("UPDATE receipts SET digest = ? WHERE key = ?", legacyDigest, row.key);
+  const updated = host.ctx.storage.sql
+    .exec("UPDATE receipts SET digest = ? RETURNING digest", legacyDigest)
+    .toArray();
+  assert.deepEqual(
+    updated.map((row) => row.digest),
+    [legacyDigest],
+  );
   const again = await w.tool("ada", "edit_table", { page_id: A, ...body });
   assert.equal(again.status, 200);
   assert.equal(again.table_id, table_id);
