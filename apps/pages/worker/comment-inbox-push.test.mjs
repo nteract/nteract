@@ -372,10 +372,7 @@ test("<User /> comment mentions notify direct active members, fail closed on str
   c.act({ block_id, body: `Literal <User id="${member}" />`, body_format: "plain" }, owner);
   const threads = inboxThreads(c.doc);
   const row = threads.find((t) => t.thread_id === mentioned.thread_id);
-  assert.equal(
-    row.last.preview,
-    "Assigned @user and @user and @user with @laptop and @other-bot",
-  );
+  assert.equal(row.last.preview, "Assigned @user and @user and @user with @laptop and @other-bot");
   assert.equal(row.opening, "Assigned @user and @user and @user with @laptop and @other-bot");
   // Structured `<Agent />` feeds `last.mentions` only for the author's own agent.
   assert.deepEqual(row.last.mentions, ["laptop"]);
