@@ -269,6 +269,25 @@ test("the largest inputs stay inside the allocation cap", () => {
   assert.equal(rowsOf(read(results[2].bytes))[0].id, "run-0".padEnd(40, "-"));
 });
 
+test("an input Sift has no room for is too large, not unreadable", () => {
+  const refuse = (message) => ({
+    ...sift,
+    load_parquet_bounded() {
+      throw new Error(message);
+    },
+  });
+  for (const [message, code] of [
+    ["Table file exceeds decoded bytes limit (20 > 16)", "input_too_large"],
+    ["Parquet rows can take 50 decoded bytes, more than the memory left", "input_too_large"],
+    ["Parquet page size is negative", "unreadable_input"],
+  ]) {
+    const definition = checkDerive({ from: "runs", last: 1 });
+    const [{ problem }] = deriveTables(refuse(message), new Uint8Array(), [definition]);
+    assert.equal(problem.code, code);
+    assert.ok(problem.message.includes(message));
+  }
+});
+
 test("an input with no rows, and a result column with no values, are results", () => {
   const empty = parquetFromTable({ n: makeVector(new Int32Array(0)) });
   assert.deepEqual(rows({ last: 5 }, empty), []);

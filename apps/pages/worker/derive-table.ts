@@ -63,7 +63,7 @@ export function deriveTables(
     } catch (error) {
       if (error instanceof WebAssembly.RuntimeError) throw error;
       const why = String(error instanceof Error ? error.message : error).slice(0, 200);
-      const result = /limit|exceed|too (many|large)/i.test(why)
+      const result = /limit|exceed|memory|too (many|large)/i.test(why)
         ? problem("input_too_large", `The input is too large to compute from: ${why}`)
         : problem("unreadable_input", `The input can't be read as Parquet: ${why}`);
       return definitions.map(() => result);
