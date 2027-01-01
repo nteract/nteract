@@ -395,6 +395,21 @@ export class ViewStateStore {
         values: nextValues,
       };
 
+      const touchedBuckets = new Set<string>();
+      if (changed) {
+        for (const key of Object.keys(mergedSets)) touchedBuckets.add(stateBucket(key));
+        for (const key of finalDeletes) touchedBuckets.add(stateBucket(key));
+        // Reserve 2 keys for VIEW_STATE_META_KEY and the caller's nonce receipt
+        // so the entire batch always lands in one atomic storage.put.
+        if (touchedBuckets.size > MAX_PUT_KEYS - 2) {
+          throw new HttpError(
+            400,
+            "Too many state buckets in one set_view_state batch; split into smaller edit_page requests.",
+            "invalid_state",
+          );
+        }
+      }
+
       const extraResult = options.prepareExtra
         ? await options.prepareExtra({
             checked: checkedItems,
@@ -410,10 +425,6 @@ export class ViewStateStore {
       const emptiedKeys: string[] = [];
 
       if (changed) {
-        const touchedBuckets = new Set<string>();
-        for (const key of Object.keys(mergedSets)) touchedBuckets.add(stateBucket(key));
-        for (const key of finalDeletes) touchedBuckets.add(stateBucket(key));
-
         for (const bucket of touchedBuckets) {
           const map: Record<string, string> = {};
           for (const [flatKey, encoded] of Object.entries(nextValues)) {
@@ -430,10 +441,15 @@ export class ViewStateStore {
       if (extraResult.puts) Object.assign(puts, extraResult.puts);
 
       const putEntries = Object.entries(puts);
+      if (putEntries.length > MAX_PUT_KEYS) {
+        throw new HttpError(
+          400,
+          "Too many state keys in one set_view_state batch; split into smaller edit_page requests.",
+          "invalid_state",
+        );
+      }
       if (putEntries.length > 0) {
-        // Touched buckets + meta + receipt land in one atomic put whenever
-        // <= MAX_PUT_KEYS (128).
-        await putBatched(this.#storage, putEntries);
+        await this.#storage.put(puts);
         try {
           await this.#syncStorage();
         } catch (error) {

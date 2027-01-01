@@ -945,8 +945,13 @@ export async function writeViewState(
       },
       prepareExtra: async ({ checked, nextSnapshot }) => {
         requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
+        const lastViewIdx = new Map<string, number>();
+        entries.forEach(({ req }, i) => {
+          if (req.view_id) lastViewIdx.set(req.view_id, i);
+        });
         const edits = entries.map(({ req, viewMeta }, i) => {
-          const live_state = viewMeta ? readViewLiveState(nextSnapshot, viewMeta) : undefined;
+          const attachState = viewMeta && req.view_id && lastViewIdx.get(req.view_id) === i;
+          const live_state = attachState ? readViewLiveState(nextSnapshot, viewMeta) : undefined;
           return {
             op: "set_view_state",
             ...(req.view_id ? { view_id: req.view_id } : {}),
