@@ -29,6 +29,7 @@ import { refused } from "./edit-refusals.ts";
 import { blockReads } from "./block-reads.ts";
 import { spendInPlaceRead } from "./insert-in-place.ts";
 import { listStartWarning } from "./list-start-warning.ts";
+import { componentFormattingWarning } from "./component-formatting-warning.ts";
 
 import type { PageDoc } from "../types/pages.d.ts";
 import type { BlockReads } from "./block-reads.ts";
@@ -109,9 +110,11 @@ function readBlock(key: string, doc: A.Doc<PageDoc>, reads: BlockReads) {
   }
 }
 
-const withListWarning = <T extends object>(result: T, markdown: string) => {
-  const warning = listStartWarning(markdown);
-  return warning ? { ...result, warnings: [warning] } : result;
+const withMarkdownWarnings = <T extends object>(result: T, markdown: string) => {
+  const warnings = [listStartWarning(markdown), componentFormattingWarning(markdown)].filter(
+    (w): w is NonNullable<typeof w> => w !== null,
+  );
+  return warnings.length ? { ...result, warnings } : result;
 };
 
 /**
@@ -276,7 +279,7 @@ export function replaceNodes(
   }
 
   trace?.push({ type: "text", block_id: id, start, end });
-  return withListWarning(
+  return withMarkdownWarnings(
     {
       op: "replace_nodes",
       node_id: op.node_id,

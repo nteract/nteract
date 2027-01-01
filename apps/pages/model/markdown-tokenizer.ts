@@ -4,7 +4,12 @@
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
-import { componentSupportsWeight, validComponent } from "./component-catalog.ts";
+import {
+  componentSupportsColor,
+  componentSupportsWeight,
+  textColorToComponentColor,
+  validComponent,
+} from "./component-catalog.ts";
 import {
   COMPONENT_TAG,
   MENTION_COMPONENT_TAG,
@@ -44,12 +49,19 @@ export type ImageAltToken = {
   content: string;
   children?: readonly ImageAltToken[] | null;
 };
+export type NormalizedComponentFormatting = {
+  component: string;
+  markup: string;
+  dropped: string[];
+  mapped?: string[];
+};
 export type PagesTokenizerEnv = {
   commentBody?: boolean;
   defineFootnote?: (id: string, body: string) => void;
   footnoteLabels?: Map<string, string>;
   pagesTableCell?: boolean;
   pagesLossy?: LossyFinding[];
+  pagesNormalizedComponents?: NormalizedComponentFormatting[];
   references?: Record<string, unknown>;
   pagesDefinitions?: Map<string, number>;
   pagesUsedDefinitions?: Set<string>;
@@ -557,13 +569,6 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
   const env = state.env;
   for (const [label, offset] of env.pagesDefinitions ?? [])
     if (!env.pagesUsedDefinitions?.has(label)) lossy(env, "definition", offset);
-  const marks = new Set([
-    "link_open",
-    "em_open",
-    "s_open",
-    "pages_highlight_open",
-    "pages_text_color_open",
-  ]);
 
   let lineStarts: number[] | undefined;
 
@@ -606,32 +611,78 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
       return at >= 0 && at < end ? at : start;
     };
     let strongDepth = 0;
-    let otherDepth = 0;
+    let linkDepth = 0;
+    let emDepth = 0;
+    let strikeDepth = 0;
+    let highlightDepth = 0;
+    const textColorStack: string[] = [];
     const children = token.children ?? [];
     children.forEach((child, index) => {
       // Color and highlight tokens have nesting 0, so each close is matched by name.
       if (child.type === "strong_open") strongDepth++;
       else if (child.type === "strong_close") strongDepth--;
-      else if (marks.has(child.type)) otherDepth++;
-      else if (marks.has(child.type.replace(/_close$/, "_open"))) otherDepth--;
-      const depth = strongDepth + otherDepth;
+      else if (child.type === "link_open") linkDepth++;
+      else if (child.type === "link_close") linkDepth--;
+      else if (child.type === "em_open") emDepth++;
+      else if (child.type === "em_close") emDepth--;
+      else if (child.type === "s_open") strikeDepth++;
+      else if (child.type === "s_close") strikeDepth--;
+      else if (child.type === "pages_highlight_open") highlightDepth++;
+      else if (child.type === "pages_highlight_close") highlightDepth--;
+      else if (child.type === "pages_text_color_open")
+        textColorStack.push(String(child.attrGet("color") ?? ""));
+      else if (child.type === "pages_text_color_close") textColorStack.pop();
+      const depth =
+        strongDepth + linkDepth + emDepth + strikeDepth + highlightDepth + textColorStack.length;
       if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));
       if (child.type === "pages_icon" && depth > 0) lossy(env, "wrapped-icon", find("<Icon"));
       if (child.type === "pages_invalid_icon") lossy(env, "invalid-icon", find("<Icon"));
       if (child.type === "pages_component" && depth > 0) {
         const component = parseComponentParam(child.content);
-        if (
-          otherDepth === 0 &&
-          strongDepth === 1 &&
-          component &&
-          componentSupportsWeight(component)
-        ) {
-          const weighted = component.attrs.weight
-            ? component
-            : validComponent({ ...component.attrs, weight: "bold", name: component.name });
-          if (weighted) child.content = formatComponentParam(weighted);
-        } else {
+        if (!component || linkDepth > 0 || env.commentBody) {
           lossy(env, "wrapped-component", find(child.markup));
+        } else {
+          const nextAttrs: Record<string, string> = { ...component.attrs };
+          const mapped: string[] = [];
+          const dropped: string[] = [];
+          if (strongDepth > 0) {
+            if (componentSupportsWeight(component)) {
+              if (!nextAttrs.weight) {
+                nextAttrs.weight = "bold";
+                mapped.push('weight="bold"');
+              }
+            } else {
+              dropped.push("bold");
+            }
+          }
+          if (textColorStack.length > 0) {
+            const storedColor = textColorStack[textColorStack.length - 1];
+            const mappedColor = textColorToComponentColor(storedColor);
+            if (componentSupportsColor(component) && mappedColor) {
+              if (!nextAttrs.color) {
+                nextAttrs.color = mappedColor;
+                mapped.push(`color="${mappedColor}"`);
+                if (storedColor.startsWith("light-")) dropped.push("light color variant");
+              }
+            } else {
+              dropped.push("text color");
+            }
+          }
+          if (emDepth > 0) dropped.push("italic");
+          if (strikeDepth > 0) dropped.push("strikethrough");
+          if (highlightDepth > 0) dropped.push("highlight");
+          if (mapped.length > 0) {
+            const updated = validComponent({ ...nextAttrs, name: component.name });
+            if (updated) child.content = formatComponentParam(updated);
+          }
+          if (dropped.length > 0 && env.pagesNormalizedComponents) {
+            env.pagesNormalizedComponents.push({
+              component: component.name,
+              markup: child.markup,
+              dropped,
+              ...(mapped.length ? { mapped } : {}),
+            });
+          }
         }
       }
       if (child.type === "pages_invalid_component")

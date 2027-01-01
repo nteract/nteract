@@ -73,12 +73,17 @@ export function parseInlineMarkdown(source: string): InlineRun[] {
             });
         leaves.length = 0;
       };
+      const markStacks = new Map<string, Mark[]>();
       for (const token of block.children ?? []) {
         const name = token.type.replace(/_(open|close)$/, "");
         const type = markTypes.get(name);
         if (type) {
-          if (token.type.endsWith("_close")) marks = type.removeFromSet(marks);
-          else {
+          if (token.type.endsWith("_close")) {
+            const markStack = markStacks.get(name);
+            markStack?.pop();
+            const outer = markStack?.at(-1);
+            marks = outer ? outer.addToSet(marks) : type.removeFromSet(marks);
+          } else {
             const mark =
               name === "link"
                 ? PagesLink.of({
@@ -94,6 +99,9 @@ export function parseInlineMarkdown(source: string): InlineRun[] {
                       : name === "em"
                         ? Emphasis
                         : Strikethrough;
+            const markStack = markStacks.get(name) ?? [];
+            markStack.push(mark);
+            markStacks.set(name, markStack);
             marks = mark.addToSet(marks);
           }
         } else if (token.type === "text" || token.type === "code_inline") {

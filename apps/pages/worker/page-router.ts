@@ -53,6 +53,7 @@ import { applyCommentRewrites, moveComments } from "../model/move-nodes.ts";
 import { titleLengthWarning } from "../model/title-length-warning.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { listStartWarning } from "../model/list-start-warning.ts";
+import { componentFormattingWarning } from "../model/component-formatting-warning.ts";
 import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
 import { placeholderTextWarnings } from "../model/placeholder-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
@@ -768,6 +769,7 @@ export async function run(
             titleLengthWarning(doc.title),
             openingTitleWarning(doc),
             listStartWarning(args.markdown),
+            componentFormattingWarning(args.markdown),
             ...mermaidSyntaxWarnings(doc),
             ...placeholderTextWarnings(doc),
           ].filter(Boolean);

@@ -48,6 +48,7 @@ import { deleteTableRows, insertTableRows } from "./table-rows.ts";
 import { deleteListItems, insertListItems } from "./list-items.ts";
 import { REFUSED_FIELDS, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
+import { componentFormattingWarning } from "./component-formatting-warning.ts";
 import { insertOperation, insertedTypes, markerType, validAlignment } from "./node-registry.ts";
 import { validTableId } from "../shared/tables.ts";
 import { RESERVED_VIEW_IDS, VIEW_BLOCK, VIEW_ID_PATTERN, validViewId } from "../shared/views.ts";
@@ -589,11 +590,13 @@ const insertedBlock = (doc: Doc, op: string, key: string) => ({
   op,
   nodes: nodeAddresses(doc, key),
 });
-// A Markdown write whose ordered lists restart at 1 says so in its entry; the
-// receipt lists the warning with the edit it came from.
-const withListWarning = <T extends object>(result: T, markdown: unknown) => {
-  const warning = listStartWarning(markdown);
-  return warning ? { ...result, warnings: [warning] } : result;
+// A Markdown write with normalized ordered lists or component formatting says
+// so in its entry; the receipt lists the warnings with the edit they came from.
+const withMarkdownWarnings = <T extends object>(result: T, markdown: unknown) => {
+  const warnings = [listStartWarning(markdown), componentFormattingWarning(markdown)].filter(
+    (w): w is NonNullable<typeof w> => w !== null,
+  );
+  return warnings.length ? { ...result, warnings } : result;
 };
 
 // `trace` records where each operation landed, for agent presence, by block
@@ -636,10 +639,12 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     }
     if (at.after_node_id?.kind === "list-item") {
       const { nodes } = insertListItems(doc, at.after_node_id, markdown, context);
+      const warning = componentFormattingWarning(markdown);
       return {
         op: "insert_markdown",
         ...(at.after_node_id.listId && { list: at.after_node_id.listId }),
         nodes,
+        ...(warning && { warnings: [warning] }),
       };
     }
     const spans = markdownSpans(markdown, doc);
@@ -650,18 +655,18 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
     const anchor = insertAnchor(doc, op, at, spans, context);
     if (anchor && "blank" in anchor) {
       const placed = writeBlank(doc, anchor.key, write, context);
-      return withListWarning({ op: "insert_markdown", ...placed }, markdown);
+      return withMarkdownWarnings({ op: "insert_markdown", ...placed }, markdown);
     }
     if (anchor) {
       const { nodes } = writeInPlace(doc, anchor, spans, op.op, context);
-      return withListWarning({ op: "insert_markdown", nodes }, markdown);
+      return withMarkdownWarnings({ op: "insert_markdown", nodes }, markdown);
     }
     const key = crypto.randomUUID();
     doc.blocks[key] = block(positionForInsertion(doc, afterKey(at.after_node_id)));
     write(doc, key);
     touched.push(key);
     trace?.push({ type: "block", block_id: key, at: 0 });
-    return withListWarning(insertedBlock(doc, "insert_markdown", key), markdown);
+    return withMarkdownWarnings(insertedBlock(doc, "insert_markdown", key), markdown);
   }
   if (op.op === "insert_image") {
     validateImageInsertion(op);

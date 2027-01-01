@@ -80,6 +80,7 @@ function urlAttribute(token: ParseToken, name: "href" | "src"): string {
 export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
   const stack: ParseFrame[] = [{ children: [] }];
   let marks = Mark.none;
+  const markStacks = new Map<string, Mark[]>();
 
   const append = (node: WordgardNode) => {
     const top = stack.at(-1);
@@ -97,7 +98,11 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
     for (const token of list) {
       const type = token.type;
       if (type === "inline") {
+        markStacks.clear();
+        marks = Mark.none;
         walk(token.children ?? []);
+        markStacks.clear();
+        marks = Mark.none;
         continue;
       }
       if (["thead_open", "thead_close", "tbody_open", "tbody_close"].includes(type)) continue;
@@ -174,8 +179,12 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
       const name = type.replace(/_(open|close)$/, "");
       const markType = Object.hasOwn(INLINE_MARK_TYPES, name) ? INLINE_MARK_TYPES[name] : undefined;
       if (markType) {
-        if (type.endsWith("_close")) marks = markType.removeFromSet(marks);
-        else {
+        if (type.endsWith("_close")) {
+          const markStack = markStacks.get(name);
+          markStack?.pop();
+          const outer = markStack?.at(-1);
+          marks = outer ? outer.addToSet(marks) : markType.removeFromSet(marks);
+        } else {
           const mark =
             name === "link"
               ? PagesLink.of({
@@ -191,6 +200,9 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
                     : name === "em"
                       ? Emphasis
                       : Strikethrough;
+          const markStack = markStacks.get(name) ?? [];
+          markStack.push(mark);
+          markStacks.set(name, markStack);
           marks = mark.addToSet(marks);
         }
         continue;
