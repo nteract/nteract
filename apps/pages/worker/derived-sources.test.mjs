@@ -10,18 +10,14 @@ import { siftTrapped } from "./sift-health.ts";
 
 const definition = { from: "runs", last: 1 };
 const bucket = { get: async () => ({ body: new Blob(["rows"]).stream() }) };
-const compute = (defined) =>
-  computeDerivations(
-    [
-      {
-        source_id: "daily",
-        definition,
-        input: { asset_id: "a".repeat(64), media_type: PARQUET_MEDIA_TYPE, revision: "1" },
-        defined,
-      },
-    ],
-    { bucket, pageId: "5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f50" },
-  );
+const pending = (defined, media_type = PARQUET_MEDIA_TYPE) => ({
+  source_id: "daily",
+  definition,
+  input: { asset_id: "a".repeat(64), media_type, revision: "1" },
+  defined,
+});
+const compute = (...items) =>
+  computeDerivations(items, { bucket, pageId: "5e0c1a4e-7d2b-4c1e-9f3a-0b1c2d3e4f50" });
 
 test("an input that crashes Sift is a problem, and nothing calls Sift again", () => {
   const calls = [];
@@ -45,7 +41,12 @@ test("after a crash a new definition is told to retry, and a refreshed input is 
   const { markSiftTrapped } = await import("./sift-health.ts");
   markSiftTrapped(await import("#sift-wasm"));
   assert.ok(siftTrapped(sift));
-  await assert.rejects(compute(true), (error) => error.status === 503);
-  const [{ result }] = await compute(false);
+  await assert.rejects(compute(pending(true)), (error) => error.status === 503);
+  // A definition over CSV can't work whatever Sift does, so it isn't a retry.
+  await assert.rejects(
+    compute(pending(true, "text/csv"), pending(false)),
+    (error) => error.status === 400 && /reads Parquet/.test(error.message),
+  );
+  const [{ result }] = await compute(pending(false));
   assert.equal(result.problem.code, "unreadable_input");
 });

@@ -51,9 +51,11 @@ export async function computeDerivations(
   }
   if (byAsset.size) {
     const sift = await import("#sift-wasm");
-    // Nothing is wrong with the definition, so its writer should retry. A
-    // refreshed input is still written, and its derived sources say why.
-    if (siftTrapped(sift) && pending.some((item) => item.defined))
+    // Nothing is known to be wrong with a definition that only needs Sift, so
+    // its writer should retry. One that already has a problem is refused with
+    // it below. A refreshed input is still written, and its derived sources
+    // say why.
+    if (siftTrapped(sift) && pending.some((item) => item.defined && !results.has(item)))
       throw new HttpError(503, "This Page can't compute sources right now. Try again later.");
     for (const [assetId, items] of byAsset) {
       const object = await bucket.get(imageAssetKey(pageId, assetId));
