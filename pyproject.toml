@@ -16,7 +16,7 @@ build-backend = "setuptools.build_meta"
 packages = []
 
 [tool.uv.workspace]
-members = ["python/runtimed", "python/nteract", "python/gremlin", "python/prewarm", "python/dx", "python/nteract-kernel-launcher", "python/pages-harness", "python/safari-timeline"]
+members = ["python/runtimed", "python/nteract", "python/gremlin", "python/prewarm", "python/dx", "python/nteract-kernel-launcher", "python/pages-harness", "python/pages-voice", "python/safari-timeline"]
 
 [tool.uv]
 environments = [
@@ -31,6 +31,7 @@ gremlin = { workspace = true }
 dx = { workspace = true }
 nteract-kernel-launcher = { workspace = true }
 pages-harness = { workspace = true }
+pages-voice = { workspace = true }
 safari-timeline = { workspace = true }
 
 [tool.ruff]
@@ -50,7 +51,7 @@ select = [
 ]
 
 [tool.ruff.lint.isort]
-known-first-party = ["runtimed", "nteract", "prewarm", "pages_harness", "safari_timeline"]
+known-first-party = ["runtimed", "nteract", "prewarm", "pages_harness", "pages_voice", "safari_timeline"]
 
 [tool.ruff.lint.per-file-ignores]
 "**/tests/**" = ["SIM105", "SIM117"]
@@ -62,6 +63,7 @@ dev = [
     "dx",
     "nteract-kernel-launcher",
     "pages-harness",
+    "pages-voice",
     "safari-timeline",
     "pandas",
     "polars>=1.39.3",
@@ -100,6 +102,7 @@ extra-paths = [
     "python/prewarm/src",
     "python/dx/src",
     "python/pages-harness/src",
+    "python/pages-voice/src",
     "python/safari-timeline/src",
     # nteract-kernel-launcher is a single top-level .py file, no src/ layout
     "python/nteract-kernel-launcher",

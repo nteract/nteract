@@ -2255,6 +2255,7 @@ jobs:
             --package nteract \
             --package nteract-kernel-launcher \
             --package pages-harness \
+            --package pages-voice \
             --reinstall-package runtimed \
             --group dev
 
@@ -2270,6 +2271,9 @@ jobs:
 
       - name: Run pages-harness unit tests
         run: uv run --no-sync pytest python/pages-harness/tests/ -v --tb=short
+
+      - name: Run pages-voice unit tests
+        run: uv run --no-sync pytest python/pages-voice/tests/ -v --tb=short
 
       - name: Install and run prewarm unit tests
         run: |

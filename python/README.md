@@ -11,6 +11,7 @@ Development home for nteract Python packages. The UV workspace root (`pyproject.
 | `python/prewarm/` | Environment warm-up utility for Python kernels |
 | `python/gremlin/` | Autonomous notebook agent for stress testing |
 | `python/pages-harness/` | Pages MCP execution, verification, and eval harness (`OutputManifest[]`, `workerd`, Chromium) |
+| `python/pages-voice/` | Live voice-to-Page scribe (`pages-voice-scribe`) and interactive voice chat (`pages-voice-chat`) |
 | `python/safari-timeline/` | Safari Web Inspector timeline unpacking utilities |
 
 The root project keeps install metadata empty. Workspace-local packages live in the default `dev` dependency group so plain `pip install .` does not try to resolve unpublished packages from PyPI.
