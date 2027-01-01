@@ -107,7 +107,7 @@ async function patch(pageId, from, to) {
     operations: [
       {
         op: "replace_match",
-        node_id: read.outline.entries[0].node_id,
+        node_id: read.nodes[0].node_id,
         match_text: from,
         replacement: to,
       },
@@ -245,7 +245,7 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     expected_revision: 0,
     nonce: crypto.randomUUID(),
   });
-  const { blocks, revision } = await mcp(
+  const { nodes, revision } = await mcp(
     "read_page",
     { page_id: pageId, search: [passage], context_nodes: 0 },
     "editor",
@@ -255,7 +255,7 @@ async function waitingThread(pageId, alice, { passage, body, reply }) {
     {
       page_id: pageId,
       action: "add",
-      node_id: blocks[0].nodes[0],
+      node_id: nodes[0].node_id,
       selected_text: passage,
       revision,
       body,
@@ -419,7 +419,7 @@ async function queueUntil(label, args, done, timeout = 30_000) {
  * takes it out, and a read `after` the cursor the agent kept returns only
  * the person's next thread. */
 async function checkCommentQueue(pageId) {
-  const { outline } = await mcp("read_page", { page_id: pageId });
+  const { outline } = await mcp("read_page", { page_id: pageId, include_content: false });
   const ask = async (body) =>
     (
       await asPerson("manage_page_comment", {

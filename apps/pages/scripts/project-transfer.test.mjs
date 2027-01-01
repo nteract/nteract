@@ -1032,6 +1032,27 @@ test("export does not flag a Page whose outline has only rich nodes", async () =
   assert.equal(bundle.pages.find((page) => page.title === "Alpha").preserved_markdown, false);
 });
 
+test("export can read a source that predates the Markdown selector", async () => {
+  const calls = [];
+  const reader = {
+    call: async (name, args) => {
+      calls.push(args);
+      if (args.projection)
+        throw new TransferError("unsupported projection", { code: "invalid_read_selector" });
+      return {
+        revision: "r1",
+        blocks: [{ markdown: "Keep" }],
+        outline: { entries: [], next_offset: null },
+      };
+    },
+  };
+  const page = await readWholePage(reader, { page_id: "p" }, quick);
+  assert.equal(page.blocks[0].markdown, "Keep");
+  const { projection, ...rest } = calls[0];
+  assert.equal(projection, "markdown");
+  assert.deepEqual(calls.slice(1), [rest]);
+});
+
 test("export refuses a nodes-only reply instead of writing a blank Page", async () => {
   const reader = { call: async () => ({ revision: "r1", nodes: [{ markdown: "Keep" }] }) };
   await assert.rejects(

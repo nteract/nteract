@@ -4598,8 +4598,7 @@ caller didn't name (`toc_omitted: true`), then shortens `matches`
 lists, `comments_bytes`, `other_bytes`), `toc`, and the outline of the refused
 selection. There the outline gives way before `toc`.
 
-`list_page_comments` reads filtered threads separately. Legacy
-`read_page({page_id})` remains unbounded for cached clients.
+`list_page_comments` reads filtered threads separately. A bare HTTP read, an MCP resource read or an MCP tool call with only the address and `projection: "markdown"` remains unbounded and includes comment messages. A default MCP content read is bounded and summarizes comments.
 
 `read_page_changes({page_id,since_revision})` returns a complete net delta at one
 captured revision: changed native nodes, address-only deletions, title changes,

@@ -1556,8 +1556,8 @@ table's \`node_id\` in \`node_ids\` to read all rows.
 \`replace_nodes\` and \`move_nodes\` mint new \`node_id\`s for changed nodes while
 keeping untouched neighbors' ids.
 
-- **\`comments\`:** \`"none"\` for body work; MCP content reads default to \`"summary"\`
-  (counts + context, no bodies); \`"open"\`/\`"all"\` include messages. Deleted
+- **\`comments\`:** \`"none"\` for body work; annotated reads default to \`"summary"\`
+  (counts + context, no bodies). An address-only Markdown read includes all messages. \`"open"\`/\`"all"\` include messages. Deleted
   messages are body-free tombstones.
 - **\`max_bytes\`:** default 131072 (range 4096–262144) on explicit-option reads
   (includes default MCP content reads). For an uncapped read use only the address and \`projection: "markdown"\` in MCP, or only the address over HTTP. Oversized reads return

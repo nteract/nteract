@@ -714,19 +714,28 @@ export async function readWholePage(
   address: Address,
   options: RetryOptions,
 ) {
-  const call = (args: ToolArguments) =>
-    withRetries(() => client.call("read_page", args), options).then((body) => {
-      if (args.include_content !== false && !Array.isArray(body.blocks))
-        throw new TransferError("Expected editable Markdown blocks from read_page");
-      return readReply(body);
-    });
+  const fetchPage = (args: ToolArguments) =>
+    withRetries(() => client.call("read_page", args), options);
+  const call = async (args: ToolArguments) => {
+    if (args.include_content === false) return readReply(await fetchPage(args));
+    let body;
+    try {
+      body = await fetchPage({ ...args, projection: "markdown" });
+    } catch (error) {
+      // Older source deployments only support authoring reads by omission.
+      if (field(error, "code") !== "invalid_read_selector") throw error;
+      body = await fetchPage(args);
+    }
+    if (!Array.isArray(body.blocks))
+      throw new TransferError("Expected editable Markdown blocks from read_page");
+    return readReply(body);
+  };
   const where = describe(address);
   for (let attempt = 0; attempt < 3; attempt++) {
     let read, blocks, comments;
     try {
       read = await call({
         ...address,
-        projection: "markdown",
         comments: "summary",
         max_bytes: READ_BUDGET,
       });
@@ -734,7 +743,7 @@ export async function readWholePage(
       comments = read.comments;
     } catch (error) {
       if (field(error, "code") !== "read_budget_exceeded") throw error;
-      read = await call({ ...address, projection: "markdown" });
+      read = await call({ ...address });
       blocks = read.blocks;
       comments = read.comments;
       read.outline = { entries: [], next_offset: 0 };
