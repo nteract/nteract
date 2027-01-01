@@ -757,3 +757,27 @@ test("recovering from an ambiguous storage.sync() failure broadcasts a full snap
     label: "peer B receives recovered snapshot after sync failure",
   });
 });
+
+test("a browser t: state write gets page_recovery_blocked while the page recovers", async (t) => {
+  const h = await stateHost(t);
+  assert.equal((await saveView(h, "scatter", THRESHOLD)).status, 200);
+  const peer = await h.connectPeer(h.host);
+
+  h.host.recoveryBlocked = { code: "page_recovery_blocked", pending: true, message: "A pending edit exceeds this Page's history capacity." };
+  const blocked = await peer.sendState({
+    view_id: "scatter",
+    state_since: { threshold: 1 },
+    patch: { threshold: 0.91 },
+  });
+  assert.equal(blocked.error?.code, "page_recovery_blocked");
+  assert.equal(peer.conn.closed, false);
+
+  delete h.host.recoveryBlocked;
+  const open = await peer.sendState({
+    view_id: "scatter",
+    state_since: { threshold: 1 },
+    patch: { threshold: 0.92 },
+  });
+  assert.equal(open.error, undefined);
+  assert.equal(open.seq, 1);
+});

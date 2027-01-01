@@ -1784,6 +1784,12 @@ export class Page {
         message: "Read-only connection cannot update view state.",
       };
     }
+    if (this.recoveryBlocked) {
+      return {
+        code: "page_recovery_blocked",
+        message: "Page recovery is pending; try again shortly.",
+      };
+    }
     let canWrite = false;
     try {
       canWrite = loadedPageValue(this.policy, "access policy").account(
@@ -1795,12 +1801,6 @@ export class Page {
     }
     if (!canWrite) {
       return { code: "permission_denied", message: "Cannot update view state on this Page." };
-    }
-    if (this.recoveryBlocked) {
-      return {
-        code: "page_recovery_blocked",
-        message: "Page recovery is pending; try again shortly.",
-      };
     }
     if (pageState(this.metadata) !== "active") {
       return { code: "request_rejected", message: "Cannot update view state on this Page." };
