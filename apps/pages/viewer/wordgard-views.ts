@@ -106,7 +106,7 @@ export const VIEW_RESERVE_PROPERTY = "--pages-view-reserve";
 export const viewEventReachesEditor = (event: Event): boolean =>
   !closestElement(
     event.target,
-    ".wordgard-diagram-actions, .pages-view-reset, .pages-anywidget-view > p, .pages-anywidget-view > button",
+    ".wordgard-diagram-actions, .pages-view-local-badge, .pages-view-reset, .pages-anywidget-view > p, .pages-anywidget-view > button",
   );
 
 /**
@@ -218,6 +218,8 @@ export function viewLifecycle({
           // A held view asks for its document for as long as the chart is
           // mounted (view-replicas.ts).
           const held = views.hold(viewId);
+          const localViewState =
+            !stateDoc$ && !card && !session?.canWrite ? session?.localViewState : null;
 
           let chart: { destroy(): void };
           try {
@@ -235,11 +237,12 @@ export function viewLifecycle({
                 ? { stateDoc$ }
                 : session?.viewState
                   ? {
-                      stateDoc$: session.viewState.doc$,
+                      stateDoc$: localViewState?.doc$ ?? session.viewState.doc$,
                       demandState: () => session.viewState!.demand(),
                     }
                   : {}),
               ...(!stateDoc$ &&
+                !card &&
                 session?.saveViewState &&
                 session.canWrite && {
                   saveViewState: (
@@ -247,6 +250,7 @@ export function viewLifecycle({
                     opts?: { keepalive?: boolean },
                   ) => session.saveViewState!(req, opts),
                 }),
+              ...(localViewState && { localViewState }),
               ...(comments && {
                 comments: {
                   allowed: comments.allowed,

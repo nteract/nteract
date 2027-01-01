@@ -218,6 +218,10 @@ test("host context requires resolved themes and replaces a bounded token set", a
     assert.equal(root.style.getPropertyValue("--primary"), "");
     assert.equal(root.style.colorScheme, "light");
     assert.equal(root.classList.contains("dark"), false);
+    assert.equal(normalizeHostContext({ theme: "light" }).canSave, undefined);
+    assert.equal(normalizeHostContext({ theme: "light", canSave: true }).canSave, true);
+    assert.equal(normalizeHostContext({ theme: "light", canSave: false }).canSave, false);
+    assert.throws(() => normalizeHostContext({ theme: "light", canSave: "yes" }), /canSave/);
   } finally {
     dom.window.close();
   }

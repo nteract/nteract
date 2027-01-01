@@ -740,7 +740,7 @@ function App() {
 export default { render: createRender(App) };
 \`\`\`
 
-Send three \`edit_page\` requests, each with the current Page revision (\`r…\`) and a fresh nonce. Here \`results\` is the view's data alias and \`scores\` is a Page source:
+Send three separate \`edit_page\` requests — never mix \`set_source\`, solo \`set_view\`, and body ops (\`insert_node\` / Markdown) in one batch. Pass the latest revision (\`r…\`) and a fresh nonce each time (\`results\` is the data alias; \`scores\` is a Page source):
 
 1. Save the module: \`{"op":"set_source","source_id":"app","media_type":"text/javascript","text":"<module>"}\`
 2. Save the view: \`{"op":"set_view","view_id":"explorer","module":{"source_id":"app"},"data":{"results":{"source_id":"scores"}}}\`

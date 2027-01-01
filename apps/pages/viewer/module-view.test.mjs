@@ -17,6 +17,7 @@ import { setSources, sourcesGenesis } from "../model/sources-doc.ts";
 import { readView, setView, viewGenesis } from "../model/view-doc.ts";
 import { imageAssetUrl } from "../shared/image-assets.ts";
 import { anywidgetPlan, mount, planChange } from "./module-view.ts";
+import { createLocalViewState } from "./local-view-state.ts";
 import { mount as mountViewOutput } from "./view-output.ts";
 import { forgetLibraryMaps, libraryMap$, sha256Integrity } from "./library-catalog.ts";
 import { PageSourceStore } from "./page-source-store.ts";
@@ -466,6 +467,7 @@ function mountModuleView(
     decode = parquetColumns,
     stateDoc$,
     saveViewState,
+    localViewState,
   } = {},
 ) {
   const write = moduleViewWriter();
@@ -484,6 +486,7 @@ function mountModuleView(
     syncState$,
     stateDoc$,
     saveViewState,
+    localViewState,
     maxTotalBytes,
     columnDecoder: async () => decode,
     theme: { subscribe: () => () => {}, getSnapshot: () => ({ resolved: "light" }) },
@@ -1639,8 +1642,10 @@ test("read-only mount hydrates channel state from stateDoc$ without write contro
   const { calls, root } = mounted;
   await until(() => calls.mounts.length === 1, "the view never mounted");
   assert.deepEqual(calls.mounts[0].payload.state, { region: "North" });
+  assert.equal(calls.mounts[0].options.hostContext.canSave, false);
   assert.equal(calls.mounts[0].options.onStateSave, undefined);
   assert.equal(calls.mounts[0].options.persistedKeys, undefined);
+  assert.equal(root.querySelector(".pages-view-local-badge").hidden, true);
   assert.equal(root.querySelector(".pages-view-reset").hidden, true);
   // Post-mount stateDoc$ emissions reach the read-only frame directly.
   stateDoc$.next({
@@ -1648,4 +1653,138 @@ test("read-only mount hydrates channel state from stateDoc$ without write contro
     values: { [channelStateKey("region")]: JSON.stringify("South") },
   });
   assert.deepEqual(calls.state.at(-1), { region: "South" });
+});
+
+test("editor mount sets hostContext.canSave true and hides local-only badge", async (t) => {
+  const f = await mountSharedState(t, { threshold: 0.7 });
+  assert.equal(f.calls.mounts[0].options.hostContext.canSave, true);
+  assert.equal(f.root.querySelector(".pages-view-local-badge").hidden, true);
+  assert.equal(f.button.hidden, false);
+});
+
+test("viewer tab-local overlay links views across channels, shows This tab only, and resets locally", async (t) => {
+  const hostDoc$ = new BehaviorSubject({
+    seq: 1,
+    values: { [channelStateKey("region")]: JSON.stringify("North") },
+  });
+  const localViewState = createLocalViewState(hostDoc$);
+
+  const controls = mountModuleView(t, {
+    fields: {
+      view_id: "controls",
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region", mode: "read-write" },
+      },
+    },
+    stateDoc$: localViewState.doc$,
+    saveViewState: null,
+    localViewState,
+  });
+  const tally = mountModuleView(t, {
+    fields: {
+      view_id: "tally",
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region", type: "string", mode: "read" },
+      },
+    },
+    stateDoc$: localViewState.doc$,
+    saveViewState: null,
+    localViewState,
+  });
+
+  await until(
+    () => controls.calls.mounts.length === 1 && tally.calls.mounts.length === 1,
+    "linked viewer views never mounted",
+  );
+
+  const controlsBadge = controls.root.querySelector(".pages-view-local-badge");
+  const controlsReset = controls.root.querySelector(".pages-view-reset");
+  const tallyBadge = tally.root.querySelector(".pages-view-local-badge");
+  const tallyReset = tally.root.querySelector(".pages-view-reset");
+
+  assert.equal(controls.calls.mounts[0].options.hostContext.canSave, false);
+  assert.equal(tally.calls.mounts[0].options.hostContext.canSave, false);
+  assert.deepEqual(controls.calls.mounts[0].options.persistedKeys, ["region"]);
+  assert.equal(typeof controls.calls.mounts[0].options.onStateSave, "function");
+  assert.equal(tally.calls.mounts[0].options.onStateSave, undefined);
+  assert.equal(controlsBadge.hidden, true);
+  assert.equal(controlsReset.hidden, true);
+  assert.equal(tallyBadge.hidden, true);
+  assert.equal(tallyReset.hidden, true);
+
+  // Viewer changes the channel in controls: tally updates live, host doc stays untouched.
+  controls.calls.mounts[0].options.onStateSave({ region: "South" });
+  assert.deepEqual(tally.calls.state.at(-1), { region: "South" });
+  assert.equal(hostDoc$.value.values[channelStateKey("region")], JSON.stringify("North"));
+  assert.equal(controlsBadge.hidden, false);
+  assert.match(controlsBadge.textContent, /This tab only/);
+  assert.equal(controlsReset.hidden, false);
+  assert.equal(tallyBadge.hidden, false);
+  assert.equal(tallyReset.hidden, true, "read-only consumer does not show Reset");
+
+  // Local Reset restores both views to the Page's saved state and hides chrome.
+  controlsReset.click();
+  assert.deepEqual(controls.calls.state.at(-1), { region: "North" });
+  assert.deepEqual(tally.calls.state.at(-1), { region: "North" });
+  assert.equal(controlsBadge.hidden, true);
+  assert.equal(controlsReset.hidden, true);
+  assert.equal(tallyBadge.hidden, true);
+
+  assert.match(controls.root.textContent, /Back to the Page’s saved values/);
+  // Only the consumer declares a type. The writer must roll back an invalid input.
+  controls.calls.mounts[0].options.onStateSave({ region: 5 });
+  assert.deepEqual(controls.calls.state.at(-1), { region: "North" });
+  assert.equal(controlsBadge.hidden, true);
+
+  // The editor changes the baseline while the viewer explores.
+  controls.calls.mounts[0].options.onStateSave({ region: "East" });
+  assert.equal(controlsBadge.hidden, false);
+  hostDoc$.next({
+    seq: 2,
+    values: { [channelStateKey("region")]: JSON.stringify("West") },
+  });
+  assert.deepEqual(controls.calls.state.at(-1), { region: "East" });
+  assert.deepEqual(tally.calls.state.at(-1), { region: "East" });
+  assert.equal(controlsBadge.hidden, false);
+  assert.equal(tallyBadge.hidden, false);
+  controlsReset.click();
+  assert.deepEqual(controls.calls.state.at(-1), { region: "West" });
+  assert.deepEqual(tally.calls.state.at(-1), { region: "West" });
+  assert.equal(controlsBadge.hidden, true);
+  assert.equal(tallyBadge.hidden, true);
+});
+
+test("a late typed chart explains a rejected selection until the next local change", async (t) => {
+  const localViewState = createLocalViewState(new BehaviorSubject(undefined));
+  const writer = mountModuleView(t, {
+    fields: {
+      view_id: "controls",
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region" },
+      },
+    },
+    localViewState,
+  });
+  await until(() => writer.calls.mounts.length === 1, "writer never mounted");
+  const save = writer.calls.mounts[0].options.onStateSave;
+  save({ region: 5 });
+  const chart = mountModuleView(t, {
+    fields: {
+      view_id: "chart",
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region", type: "string", mode: "read" },
+      },
+    },
+    localViewState,
+  });
+  await until(() => chart.calls.mounts.length === 1, "chart never mounted");
+  assert.match(chart.root.textContent, /selection was reset/);
+  assert.deepEqual(writer.calls.state.at(-1), { region: "All" });
+  save({ region: "East" });
+  assert.doesNotMatch(chart.root.textContent, /selection was reset/);
+  assert.deepEqual(chart.calls.state.at(-1), { region: "East" });
 });

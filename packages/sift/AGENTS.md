@@ -97,6 +97,9 @@ const explorer = engineStateToExplorerState(engine.getState()) // → SQL, panda
 
 ### Packaging
 
+- Pages and the notebook apps import this package's source from the workspace.
+  `lib/` is only for npm. Pages compiles the stylesheet with
+  `@nteract/sift/compile-css`, which the npm package doesn't export.
 - `vite.lib.config.ts` externalizes every declared dependency and peer. Only
   first-party code is inlined.
 - `@nteract/sift/wasm` is wasm-pack's glue for DOM-free hosts such as a

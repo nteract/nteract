@@ -14,6 +14,14 @@ on:
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - packages/sift/**
+      - crates/sift-wasm/**
+      - crates/nteract-predicate/**
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .github/actions/sift-wasm/**
+      - .github/actions/install-wasm-pack/**
       - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
@@ -32,6 +40,14 @@ on:
       - packages/session/**
       - packages/mermaid-renderer/**
       - packages/sharing-panel/**
+      - packages/sift/**
+      - crates/sift-wasm/**
+      - crates/nteract-predicate/**
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - .github/actions/sift-wasm/**
+      - .github/actions/install-wasm-pack/**
       - package.json
       - pnpm-workspace.yaml
       - pnpm-lock.yaml
@@ -77,6 +93,8 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Put Sift's WASM in place
+        uses: ./.github/actions/sift-wasm
       - name: Build native Pages Worker and browser
         run: pnpm run build
       - name: Package
@@ -166,5 +184,7 @@ jobs:
       - name: Install workspace dependencies for Pages
         working-directory: .
         run: pnpm install --frozen-lockfile --filter @nteract/pages...
+      - name: Put Sift's WASM in place
+        uses: ./.github/actions/sift-wasm
       - name: Test native Pages model, policy, and MCP
         run: node scripts/native-shards.mjs --shard ${{ matrix.shard }}/${{ strategy.job-total }}

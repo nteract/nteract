@@ -29,6 +29,23 @@ const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const repository = (app) =>
   execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd: app, encoding: "utf8" }).trim();
 
+// What Sift's two generated files come from: its stylesheet
+// (packages/sift/scripts/compile-css.mjs scans these directories for classes)
+// and its WASM (SIFT_WASM_INPUTS in crates/xtask/src/main.rs, plus the
+// toolchain). Both are built, not committed, so the source stands in for them.
+const SIFT_INPUTS = [
+  "packages/sift/package.json",
+  "packages/sift/scripts/compile-css.mjs",
+  "packages/sift/src",
+  "src/components/ui",
+  "Cargo.lock",
+  "Cargo.toml",
+  "rust-toolchain.toml",
+  "crates/sift-wasm/Cargo.toml",
+  "crates/sift-wasm/src",
+  "crates/nteract-predicate/Cargo.toml",
+  "crates/nteract-predicate/src",
+];
 const CSS_IMPORT = /@import\s+(?:url\(\s*)?["'](\.[^"']+)["']/g;
 
 /** Hash only the Pages app, the workspace manifests, and imported local source.
@@ -44,6 +61,7 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
   /** @type {Set<string>} */
   const inputs = new Set();
   let outputPackageVerified = false;
+  let siftAdded = false;
   /** @param {string} file */
   const generated = (file) => {
     const relative = path.relative(app, file);
@@ -91,6 +109,14 @@ export function sourceFingerprint(app, { root = repository(app), verifyInstalled
             : undefined;
       if (specifier && ts.isStringLiteralLike(specifier)) {
         const name = specifier.text;
+        if (!siftAdded && /^@nteract\/sift(?:\/|$)/.test(name)) {
+          siftAdded = true;
+          for (const input of SIFT_INPUTS) {
+            const source = path.join(root, input);
+            if (lstatSync(source).isDirectory()) walk(source);
+            else add(source);
+          }
+        }
         let base = name.startsWith(".")
           ? path.resolve(path.dirname(file), name)
           : name === "@nteract/output-frame"

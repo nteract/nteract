@@ -2597,9 +2597,21 @@ relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
 ([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
-says so beside the view. `save_changes()` publishes the changed root keys that
-`persistence` declares; every other key stays in the frame. `send()` warns once
-and delivers nothing.
+says so beside the view. `save_changes()` sends changes to root keys
+declared in `persistence`. Editors save to the Page's shared `pages.state`.
+Viewers and commenters explore in their own tab. Their selections update
+linked views and inline channel components. Affected view headers say
+“This tab only”. Editor changes still arrive for values the reader hasn't
+changed. A reader's selections stay in place until they use Reset on the
+control view or reload the Page. Reset follows the latest saved values,
+including changes made while the reader was exploring. If a channel is unset,
+each view uses its own default and inline components show no value.
+
+The tab checks selections against the types declared by mounted views.
+If a newly loaded view cannot display a selection, it explains why that
+selection was reset. Other selections stay in place.
+`host.getContext().canSave` reports whether the reader can save to the Page.
+Other keys stay in the frame. `send()` warns once and delivers nothing.
 
 The reusable `@nteract/output-frame` package owns the sandbox, versioned
 MessagePort handshake, binary transport, local model registry, factory,

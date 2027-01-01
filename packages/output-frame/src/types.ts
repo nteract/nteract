@@ -283,6 +283,12 @@ export interface OutputHandle {
 export interface OutputHostContext {
   theme: "light" | "dark";
   styles?: { variables?: Readonly<Record<string, string>> };
+  /**
+   * Whether `model.save_changes()` writes back to shared host state (`true`)
+   * or stays local to this tab (`false`). Omitted when the embedder does not
+   * distinguish persistence modes.
+   */
+  canSave?: boolean;
 }
 
 /** The AFM model API. save_changes forwards the root model's changed

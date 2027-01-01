@@ -1,5 +1,4 @@
 // @ts-check
-import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import path from "node:path";
 
@@ -15,7 +14,7 @@ export const SIFT_CSV_ASSETS_MODULE = "pages-sift-csv-assets";
 export const SIFT_WASM_URL = "/sift.wasm";
 export const SIFT_CSV_WASM_URL = "/sift-csv.wasm";
 
-/** The published Sift WASM, copied by scripts/build.mjs as a hashed asset.
+/** The workspace build of Sift's WASM (scripts/sift-wasm.mjs), copied by scripts/build.mjs as a hashed asset.
  * @param {string} app
  */
 export const siftWasmPath = (app) =>
@@ -30,7 +29,6 @@ export const siftCsvWasmPath = (app) =>
 /** @param {string} app
  * @returns {import("esbuild").Plugin} */
 export function browserSiftPlugin(app, wasmUrl = SIFT_WASM_URL, csvWasmUrl = SIFT_CSV_WASM_URL) {
-  const require = createRequire(path.join(app, "package.json"));
   return {
     name: "pages-sift-assets",
     setup(b) {
@@ -62,10 +60,10 @@ export function browserSiftPlugin(app, wasmUrl = SIFT_WASM_URL, csvWasmUrl = SIF
         path: SIFT_ASSETS_MODULE,
         namespace: "sift-assets",
       }));
-      b.onLoad({ filter: /.*/, namespace: "sift-assets" }, () => ({
+      b.onLoad({ filter: /.*/, namespace: "sift-assets" }, async () => ({
         contents: [
           `export const SIFT_CSS = ${JSON.stringify(
-            readFileSync(require.resolve("@nteract/sift/style.css"), "utf8"),
+            await (await import("@nteract/sift/compile-css")).compileSiftCss(),
           )};`,
           `export const SIFT_WASM_URL = ${JSON.stringify(wasmUrl)};`,
         ].join("\n"),
