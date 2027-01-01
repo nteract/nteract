@@ -1,0 +1,230 @@
+"""Shared Pages MCP + Monty execution harness emitting nteract OutputManifest envelopes."""
+
+# Layer 1: Pages Client & Host
+from pages_harness.agent_profiles import (
+    AGENT_AVATAR_MAX_BYTES,
+    AGENT_AVATAR_MAX_DIMENSION,
+    AGENT_DISPLAY_NAME_MAX,
+    AGENT_PROFILE_LIMIT,
+    AGENT_SLUG_MAX,
+    AgentProfileAPIError,
+    AgentProfilesClient,
+    InspectedAvatar,
+    agent_profile_slug,
+    inspect_avatar_bytes,
+    normalize_agent_slug,
+)
+from pages_harness.ephemeral_celld import (
+    EphemeralCelld,
+    create_sandbox_project,
+    ephemeral_celld,
+    find_dist_dir,
+)
+from pages_harness.ephemeral_workerd import (
+    EphemeralPagesServer,
+    append_services,
+    ephemeral_workerd,
+    find_workerd_bin,
+)
+
+# Layer 3: Sandboxed Execution REPLs & Tool Loop
+from pages_harness.full_python_repl import FULL_PYTHON_TOOL_SCHEMA, FullPythonRepl
+from pages_harness.http_mcp import StreamableHttpPagesMCP
+from pages_harness.inline_page import InlinePageTracker, format_open_page_snapshot
+from pages_harness.local_mcp import (
+    DEFAULT_AGENT_ICON,
+    DEFAULT_AGENT_NAME,
+    DEFAULT_MCP_DRIVER,
+    PagesMCP,
+    default_local_mcp_bridge,
+)
+from pages_harness.mcp_sources import (
+    bind_local_files,
+    extract_json_result,
+    fetch_mcp_source,
+    publish_result_source,
+)
+from pages_harness.monty_repl import (
+    RUN_PYTHON_TOOL_SCHEMA,
+    RUN_PYTHON_WITH_RECORDS_TOOL_SCHEMA,
+    MontyExtension,
+    MontyRepl,
+    SourceBinding,
+    build_run_python_tool_schema,
+)
+from pages_harness.pages_oauth import (
+    DEFAULT_OAUTH_PATH,
+    DEFAULT_PAGES_ORIGIN,
+    OAuthMetadata,
+    default_pages_origin,
+    discover_oauth_metadata,
+    generate_pkce_pair,
+    load_oauth_store,
+    load_or_login_pages_oauth,
+    login_pages_oauth,
+    normalize_origin,
+    pkce_s256_challenge,
+    refresh_oauth_token,
+    register_oauth_client,
+    save_oauth_store,
+)
+from pages_harness.pyodide_repl import (
+    PYODIDE_TOOL_SCHEMA,
+    PyodideRepl,
+    build_pyodide_tool_schema,
+)
+
+# Layer 4: Evals & Grounded Datasets
+from pages_harness.records import (
+    READ_RECORD_TOOL_SCHEMA,
+    SEARCH_RECORDS_TOOL_SCHEMA,
+    RecordLibrary,
+    RemoteRecordClient,
+    records_extension,
+)
+
+# Layer 2: Static & Live Render Verification
+from pages_harness.render_inspect import (
+    INSPECT_RENDER_LINK_TOOL_SCHEMA,
+    HeadlessRenderVerifier,
+    analyze_axis_geometry,
+    evaluate_render_probe,
+    find_chromium_executable,
+    inspect_render_link,
+    playwright_available,
+)
+from pages_harness.repl_output import (
+    DEFAULT_MAX_REPL_IMAGE_BYTES,
+    DEFAULT_MAX_REPL_IMAGES,
+    extract_repl_images,
+    format_repl_output,
+)
+from pages_harness.sql_datasets import (
+    SqlBenchTask,
+    bind_sql_task,
+    export_sqlite_to_parquet,
+    load_sql_tasks_jsonl,
+    verify_sql_answer,
+)
+from pages_harness.thread_presence import (
+    THREAD_ACTIVITY_STATES,
+    ThreadPresenceReporter,
+    activity_for_tool_call,
+    sanitize_activity_message,
+)
+from pages_harness.tool_loop import (
+    DEFAULT_WORKSPACE_MCP_TOOLS,
+    NEUTRAL_ANALYST_SYSTEM,
+    PagesToolDispatcher,
+    ToolDispatchStats,
+    build_assistant_turn_message,
+    build_docs_tool_schema,
+    build_pageling_tools,
+    build_tool_batch_messages,
+    extract_reasoning_tokens,
+    fetch_pages_llms_index,
+    read_pages_docs,
+)
+from pages_harness.view_check import (
+    ensure_check_view,
+    run_check_view,
+    sync_check_view_from_server,
+)
+
+__all__ = [
+    "AGENT_AVATAR_MAX_BYTES",
+    "AGENT_AVATAR_MAX_DIMENSION",
+    "AGENT_DISPLAY_NAME_MAX",
+    "AGENT_PROFILE_LIMIT",
+    "AGENT_SLUG_MAX",
+    "AgentProfileAPIError",
+    "AgentProfilesClient",
+    "DEFAULT_AGENT_ICON",
+    "DEFAULT_AGENT_NAME",
+    "DEFAULT_MAX_REPL_IMAGE_BYTES",
+    "DEFAULT_MAX_REPL_IMAGES",
+    "DEFAULT_MCP_DRIVER",
+    "DEFAULT_OAUTH_PATH",
+    "DEFAULT_PAGES_ORIGIN",
+    "DEFAULT_WORKSPACE_MCP_TOOLS",
+    "EphemeralCelld",
+    "EphemeralPagesServer",
+    "FULL_PYTHON_TOOL_SCHEMA",
+    "FullPythonRepl",
+    "HeadlessRenderVerifier",
+    "INSPECT_RENDER_LINK_TOOL_SCHEMA",
+    "InlinePageTracker",
+    "InspectedAvatar",
+    "MontyExtension",
+    "MontyRepl",
+    "NEUTRAL_ANALYST_SYSTEM",
+    "OAuthMetadata",
+    "PYODIDE_TOOL_SCHEMA",
+    "PagesMCP",
+    "PagesToolDispatcher",
+    "PyodideRepl",
+    "READ_RECORD_TOOL_SCHEMA",
+    "RUN_PYTHON_TOOL_SCHEMA",
+    "RUN_PYTHON_WITH_RECORDS_TOOL_SCHEMA",
+    "RecordLibrary",
+    "RemoteRecordClient",
+    "SEARCH_RECORDS_TOOL_SCHEMA",
+    "SourceBinding",
+    "SqlBenchTask",
+    "StreamableHttpPagesMCP",
+    "THREAD_ACTIVITY_STATES",
+    "ThreadPresenceReporter",
+    "ToolDispatchStats",
+    "activity_for_tool_call",
+    "agent_profile_slug",
+    "analyze_axis_geometry",
+    "append_services",
+    "bind_local_files",
+    "bind_sql_task",
+    "build_assistant_turn_message",
+    "build_docs_tool_schema",
+    "build_pageling_tools",
+    "build_pyodide_tool_schema",
+    "build_run_python_tool_schema",
+    "build_tool_batch_messages",
+    "create_sandbox_project",
+    "default_local_mcp_bridge",
+    "default_pages_origin",
+    "discover_oauth_metadata",
+    "ensure_check_view",
+    "ephemeral_celld",
+    "ephemeral_workerd",
+    "evaluate_render_probe",
+    "export_sqlite_to_parquet",
+    "extract_json_result",
+    "extract_reasoning_tokens",
+    "extract_repl_images",
+    "fetch_mcp_source",
+    "fetch_pages_llms_index",
+    "find_chromium_executable",
+    "find_dist_dir",
+    "find_workerd_bin",
+    "format_open_page_snapshot",
+    "format_repl_output",
+    "generate_pkce_pair",
+    "inspect_avatar_bytes",
+    "inspect_render_link",
+    "load_oauth_store",
+    "load_or_login_pages_oauth",
+    "load_sql_tasks_jsonl",
+    "login_pages_oauth",
+    "normalize_agent_slug",
+    "normalize_origin",
+    "pkce_s256_challenge",
+    "playwright_available",
+    "publish_result_source",
+    "read_pages_docs",
+    "records_extension",
+    "refresh_oauth_token",
+    "register_oauth_client",
+    "run_check_view",
+    "sanitize_activity_message",
+    "save_oauth_store",
+    "sync_check_view_from_server",
+    "verify_sql_answer",
+]
