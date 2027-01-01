@@ -17,10 +17,11 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use accounts::{
-    create_account_statements, decode_create_account, decode_redeemable_invitation_type,
-    redeemable_invitation_type_statement, NewAccount, RegisterAuditClient,
-    CODE_INVITATION_CHECK_FAILED, CODE_INVITATION_CHECK_REJECTED, CODE_REGISTRATION_ACCEPT_FAILED,
-    CODE_REGISTRATION_ACCEPT_REJECTED, EVENT_ACCOUNT_REGISTER,
+    create_account_statements, decode_create_account, decode_invitation_offer,
+    decode_redeemable_invitation_type, invitation_offer_statement,
+    redeemable_invitation_type_statement, InvitationOffer, InvitedOrg, NewAccount,
+    RegisterAuditClient, CODE_INVITATION_CHECK_FAILED, CODE_INVITATION_CHECK_REJECTED,
+    CODE_REGISTRATION_ACCEPT_FAILED, CODE_REGISTRATION_ACCEPT_REJECTED, EVENT_ACCOUNT_REGISTER,
 };
 pub use authsu_policy::firstrun::FirstRunState;
 pub use firstrun::{
@@ -380,6 +381,20 @@ impl<'a> RowDecoder<'a> {
         }
     }
 
+    /// Decode a nullable `TEXT` column.
+    pub fn opt_text(&mut self) -> Result<Option<String>, RowDecodeError> {
+        let (index, value) = self.next_value()?;
+        match value {
+            SqlValue::Null => Ok(None),
+            SqlValue::Text(s) => Ok(Some(s.clone())),
+            other => Err(RowDecodeError::TypeMismatch {
+                index,
+                expected: "text or null",
+                actual: other.kind().to_owned(),
+            }),
+        }
+    }
+
     /// Decode a NOT NULL `INTEGER` column.
     pub fn integer(&mut self) -> Result<i64, RowDecodeError> {
         let (index, value) = self.next_value()?;
@@ -462,12 +477,22 @@ mod tests {
             SqlValue::Integer(42),
             SqlValue::Integer(0),
             SqlValue::Integer(1),
+            SqlValue::Text("hello".to_owned()),
+            SqlValue::Null,
         ];
         let mut dec = RowDecoder::new(&row);
         assert_eq!(dec.integer()?, 42);
         assert!(!dec.boolean()?);
         assert!(dec.boolean()?);
+        assert_eq!(dec.opt_text()?, Some("hello".to_owned()));
+        assert_eq!(dec.opt_text()?, None);
         dec.finish()?;
+
+        let mut bad_opt = RowDecoder::new(&[SqlValue::Integer(7)]);
+        assert!(matches!(
+            bad_opt.opt_text(),
+            Err(RowDecodeError::TypeMismatch { index: 0, .. })
+        ));
 
         let mut short = RowDecoder::new(&[SqlValue::Integer(1)]);
         assert!(short.boolean()?);

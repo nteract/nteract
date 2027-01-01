@@ -3,163 +3,27 @@
 mod common;
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::task::{Context, Poll, Waker};
 
-use authsu_app::auth::{map_store_error, BodyFuture, Clock, ClockError, HostCrypto, RequestBody};
+use authsu_app::auth::{map_store_error, HostCrypto};
 use authsu_app::firstrun;
 use authsu_app::handle_fetch;
-use authsu_app::http::RequestMeta;
-use authsu_app::input::{Env, HostUnicode, InvitationToken, SECRET_FIRST_RUN};
+use authsu_app::input::{HostUnicode, InvitationToken, SECRET_FIRST_RUN};
 use authsu_app::store::{
     decode_first_run_state, decode_promote_first_run, first_run_state_statement,
-    promote_first_run_statements, BatchExec, BatchExecError, BatchFuture, BatchResult,
-    FirstRunState, PromoteFirstRunOutcome, SqlValue, Statement, CODE_FIRST_RUN_CHECK_FAILED,
-    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_LABEL, FIRST_RUN_INVITATION_TTL_SECS,
-    INVITATION_FIRST_RUN,
+    promote_first_run_statements, BatchExecError, BatchResult, FirstRunState,
+    PromoteFirstRunOutcome, SqlValue, CODE_FIRST_RUN_CHECK_FAILED, CODE_FIRST_RUN_CHECK_REJECTED,
+    FIRST_RUN_INVITATION_LABEL, FIRST_RUN_INVITATION_TTL_SECS, INVITATION_FIRST_RUN,
 };
-use rusqlite::{params_from_iter, types::ValueRef, Connection};
+use common::{
+    block_on, open_schema_db, post_json, run_batch, EmptyBody, FixedClock, MapEnv, SqliteExec,
+    TestResult, TEST_NOW,
+};
+use rusqlite::Connection;
 
-const SCHEMA_SQL: &str = include_str!("../../../migrations/0001_schema.sql");
 const VALID_SECRET: &str = "susu_inv_k3Jx9Qp-Zr2_LmN8vB5tYcD1fGhWaXeUoIiS7dTqA0E";
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn block_on<F: Future>(fut: F) -> Result<F::Output, String> {
-    let mut cx = Context::from_waker(Waker::noop());
-    let mut pinned = Box::pin(fut);
-    match pinned.as_mut().poll(&mut cx) {
-        Poll::Ready(out) => Ok(out),
-        Poll::Pending => Err("sync test future unexpectedly returned Poll::Pending".to_owned()),
-    }
-}
-
-struct MapEnv(HashMap<String, String>);
-
-impl Env for MapEnv {
-    fn get(&self, name: &str) -> Option<String> {
-        self.0.get(name).cloned()
-    }
-}
-
-const TEST_NOW: i64 = 1_767_225_600;
-
-struct FixedClock(i64);
-
-impl Clock for FixedClock {
-    fn now_unix(&self) -> Result<i64, ClockError> {
-        Ok(self.0)
-    }
-}
-
-struct EmptyBody;
-
-impl RequestBody for EmptyBody {
-    fn read<'a>(&'a self, _limit: usize) -> BodyFuture<'a> {
-        Box::pin(async { Ok(Vec::new()) })
-    }
-}
-
-struct SqliteExec<'a>(&'a Connection);
-
-impl BatchExec for SqliteExec<'_> {
-    fn exec<'a>(&'a self, statements: &'a [Statement]) -> BatchFuture<'a> {
-        let outcome = run_batch(self.0, statements);
-        Box::pin(async move { outcome })
-    }
-}
-
-fn open_schema_db() -> Result<Connection, rusqlite::Error> {
-    let conn = Connection::open_in_memory()?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    conn.execute_batch(SCHEMA_SQL)?;
-    Ok(conn)
-}
-
-fn post_req(path: &str) -> RequestMeta {
-    let mut req = RequestMeta::get(path);
-    req.method = "POST".to_owned();
-    req.content_types = vec!["application/json".to_owned()];
-    req
-}
-
-use common::map_rusqlite_error;
-
-fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>, BatchExecError> {
-    conn.execute_batch("BEGIN;").map_err(map_rusqlite_error)?;
-
-    let mut results = Vec::with_capacity(stmts.len());
-    for stmt in stmts {
-        let step: Result<BatchResult, BatchExecError> = (|| {
-            let mut prepared = conn
-                .prepare(stmt.query.as_ref())
-                .map_err(map_rusqlite_error)?;
-            let col_count = prepared.column_count();
-
-            let params: Vec<rusqlite::types::Value> = stmt
-                .args
-                .iter()
-                .map(|v| match v {
-                    SqlValue::Null => rusqlite::types::Value::Null,
-                    SqlValue::Integer(n) => rusqlite::types::Value::Integer(*n),
-                    SqlValue::Real(f) => rusqlite::types::Value::Real(*f),
-                    SqlValue::Text(s) => rusqlite::types::Value::Text(s.clone()),
-                    SqlValue::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
-                })
-                .collect();
-
-            if col_count == 0 {
-                let changes = prepared
-                    .execute(params_from_iter(params))
-                    .map_err(map_rusqlite_error)?;
-                let changes_i64 =
-                    i64::try_from(changes).map_err(|e| BatchExecError::Protocol(e.to_string()))?;
-                return Ok(BatchResult {
-                    changes: changes_i64,
-                    rows: Vec::new(),
-                });
-            }
-
-            let mut rows_out = Vec::new();
-            let mut rows = prepared
-                .query(params_from_iter(params))
-                .map_err(map_rusqlite_error)?;
-            while let Some(row) = rows.next().map_err(map_rusqlite_error)? {
-                let mut vals = Vec::with_capacity(col_count);
-                for i in 0..col_count {
-                    let val = match row.get_ref(i).map_err(map_rusqlite_error)? {
-                        ValueRef::Null => SqlValue::Null,
-                        ValueRef::Integer(n) => SqlValue::Integer(n),
-                        ValueRef::Real(f) => SqlValue::Real(f),
-                        ValueRef::Text(bytes) => {
-                            let s = std::str::from_utf8(bytes)
-                                .map_err(|e| BatchExecError::Protocol(e.to_string()))?;
-                            SqlValue::Text(s.to_owned())
-                        }
-                        ValueRef::Blob(b) => SqlValue::Blob(b.to_vec()),
-                    };
-                    vals.push(val);
-                }
-                rows_out.push(vals);
-            }
-
-            Ok(BatchResult {
-                changes: 0,
-                rows: rows_out,
-            })
-        })();
-
-        match step {
-            Ok(res) => results.push(res),
-            Err(err) => {
-                let _ = conn.execute_batch("ROLLBACK;");
-                return Err(err);
-            }
-        }
-    }
-
-    conn.execute_batch("COMMIT;").map_err(map_rusqlite_error)?;
-    Ok(results)
+fn post_req(path: &str) -> authsu_app::http::RequestMeta {
+    post_json(path)
 }
 
 fn insert_invitation(conn: &Connection, id: &str, inv_type: &str, hash_byte: u8) -> TestResult {

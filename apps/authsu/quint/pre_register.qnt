@@ -9,8 +9,9 @@
 //     (internal/registration/recover.go:56); only `s.kind = 'invitation'`
 //     rejects an active recovery secret with 403.
 //   - Live org join vs. org rename: `preRegisterQuery` joins live `orgs.name`,
-//     never a snapshot, and `presentOffer` collapses half-NULL rows to null
-//     if the `orgs` join ever breaks.
+//     never a snapshot. A half-NULL join (an org-bound invitation whose live
+//     `orgs` row is missing or mismatched) and any unknown `invType` or
+//     `orgRole` are internal defects (500), never silently collapsed to null.
 //   - Exhausted invite reopened via `UpdateNumInvites` (which checks
 //     `revoked_at`, not `expires_at`): raising `num_invites` reopens an
 //     unrevoked, unexpired invite — never an expired or revoked one.
@@ -20,6 +21,9 @@
 //     fidelity with `POST /api/register/finish` (`orgId` + `role`), strict
 //     projection (no `orgId`, `invType`, or secret), config independence
 //     (missing HMAC key still returns 200/403), and zero mutation/reservation.
+//
+// `InvType` and `OrgRole` are closed types matching Rust's enums; unknown DB
+// values are modeled as defects (500), not accepted as open strings.
 
 module pre_register {
   type Option[a] = Some(a) | None
@@ -88,6 +92,7 @@ module pre_register {
   type OfferOutcome =
     | DecisionOk(Option[OfferedOrg])
     | DecisionDenied(DeniedReason)
+    | DecisionDefect
 
   type Response =
     | RespNone
@@ -195,13 +200,14 @@ module pre_register {
       | Some(b) => TargetExistingOrg({ orgId: b.orgId, role: b.role })
     }
 
-  // Mirrors presentOffer joined against live orgs; requires org row whenever boundOrg is Some.
-  pure def projectOffer(inv: Invitation, orgOpt: Option[Org]): Option[OfferedOrg] =
+  // Joins live orgs; requires matching org row whenever boundOrg is Some
+  // (a half-NULL row is a defect, never silently collapsed to None).
+  pure def projectOffer(inv: Invitation, orgOpt: Option[Org]): OfferOutcome =
     match inv.boundOrg {
-      | None => None
+      | None => DecisionOk(None)
       | Some(b) => match orgOpt {
-          | Some(g) => if (g.id == b.orgId) Some({ name: g.name, role: b.role }) else None
-          | None => None
+          | Some(g) => if (g.id == b.orgId) DecisionOk(Some({ name: g.name, role: b.role })) else DecisionDefect
+          | None => DecisionDefect
         }
     }
 
@@ -238,8 +244,8 @@ module pre_register {
   ): OfferOutcome =
     if (isRedeemable(secOpt, invOpt, tok, now))
       match invOpt {
-        | Some(inv) => DecisionOk(projectOffer(inv, orgOpt))
-        | None => DecisionDenied(DeniedUnknown)
+        | Some(inv) => projectOffer(inv, orgOpt)
+        | None => DecisionDefect
       }
     else
       DecisionDenied(classifyDenied(secOpt, invOpt, tok, wasSeeded, now))
@@ -248,6 +254,7 @@ module pre_register {
     match outcome {
       | DecisionOk(offer) => RespOk(offer)
       | DecisionDenied(_) => RespErr({ status: 403, code: ErrInvalidInvitation })
+      | DecisionDefect => RespErr({ status: 500, code: ErrInternal })
     }
 
   pure def offerMatchesTarget(offer: Option[OfferedOrg], target: FinishTarget, orgOpt: Option[Org]): bool =
@@ -266,8 +273,8 @@ module pre_register {
   // High-Level Invariants
   // ---------------------------------------------------------------------------
 
-  // Schema integrity prevents the half-NULL `presentOffer` silent-null lie:
-  // an org-bound invitation always references a live org row with matching id.
+  // Schema integrity ensures an org-bound invitation always references a live
+  // org row with matching id; the decoder also rejects any half-NULL row as 500.
   invariant schemaIntegrity = and {
     clock >= 0,
     clock <= MAX_TIME,
@@ -591,6 +598,7 @@ module pre_register {
     val isOk = match outcome {
       | DecisionOk(_) => true
       | DecisionDenied(_) => false
+      | DecisionDefect => false
     }
     all {
       tok.in(ALL_TOKENS),
@@ -598,6 +606,7 @@ module pre_register {
       lastAction' = match outcome {
         | DecisionOk(_) => ActOk
         | DecisionDenied(reason) => ActDenied(reason)
+        | DecisionDefect => ActFailDefective
       },
       lastResponse' = responseForOutcome(outcome),
       sawOfferOk' = (sawOfferOk or isOk),

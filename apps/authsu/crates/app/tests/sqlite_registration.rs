@@ -4,217 +4,50 @@
 mod common;
 
 use std::collections::HashMap;
-use std::future::Future;
-use std::task::{Context, Poll, Waker};
 
-use authsu_app::auth::{BodyFuture, Clock, ClockError, HostCrypto, RequestBody};
+use authsu_app::auth::HostCrypto;
 use authsu_app::http::RequestMeta;
 use authsu_app::input::{
-    Env, HostUnicode, InvitationToken, SECRET_FIRST_RUN, SECRET_HMAC, VAR_API_ORIGIN, VAR_UI_ORIGIN,
+    HostUnicode, InvitationToken, SECRET_FIRST_RUN, SECRET_HMAC, VAR_API_ORIGIN, VAR_UI_ORIGIN,
 };
+use authsu_app::policy::registration::InvitationType;
 use authsu_app::store::{
-    BatchExec, BatchExecError, BatchFuture, BatchResult, NewAccount, RegisterAuditClient, SqlValue,
-    Statement, Store, StoreError,
+    NewAccount, RegisterAuditClient, Store, StoreError, CODE_INVITATION_CHECK_REJECTED,
 };
 use authsu_app::{firstrun, handle_fetch, registration};
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
+use common::{
+    assert_error, bind_org, block_on, open_schema_db, seed_invitation, seed_org, table_count,
+    BytesBody, FixedClock, MapEnv, SeedInvitation, SqliteExec, TestResult, TEST_NOW,
+};
 use p256::ecdsa::SigningKey;
-use rusqlite::{params_from_iter, types::ValueRef, Connection};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-const SCHEMA_SQL: &str = include_str!("../../../migrations/0001_schema.sql");
 const FIRST_RUN_SECRET: &str = "susu_inv_k3Jx9Qp-Zr2_LmN8vB5tYcD1fGhWaXeUoIiS7dTqA0E";
 const MEMBER_INV_SECRET: &str = "susu_inv_edv2XbaMr24dSyI95lN8x7nAOloEjPObJbUYchtso2U";
 const ADMIN_INV_SECRET: &str = "susu_inv_dFLNhvV0ciEeD06FuZjP7Ty-Og8cKv2K9NysZmJlzgw";
 const HMAC_SECRET: &str = "0123456789abcdef0123456789abcdef0123456789abcdef";
 const UI_ORIGIN: &str = "https://app.susu.dev";
 const API_ORIGIN: &str = "https://auth.susu.dev";
-const TEST_NOW: i64 = 1_767_225_600;
 
-type TestResult = Result<(), Box<dyn std::error::Error>>;
-
-fn block_on<F: Future>(fut: F) -> Result<F::Output, String> {
-    let mut cx = Context::from_waker(Waker::noop());
-    let mut pinned = Box::pin(fut);
-    match pinned.as_mut().poll(&mut cx) {
-        Poll::Ready(out) => Ok(out),
-        Poll::Pending => Err("sync test future unexpectedly returned Poll::Pending".to_owned()),
-    }
-}
-
-struct MapEnv(HashMap<String, String>);
-
-impl MapEnv {
-    fn standard() -> Self {
-        Self(HashMap::from([
-            (SECRET_FIRST_RUN.to_owned(), FIRST_RUN_SECRET.to_owned()),
-            (SECRET_HMAC.to_owned(), HMAC_SECRET.to_owned()),
-            (VAR_API_ORIGIN.to_owned(), API_ORIGIN.to_owned()),
-            (VAR_UI_ORIGIN.to_owned(), UI_ORIGIN.to_owned()),
-        ]))
-    }
-}
-
-impl Env for MapEnv {
-    fn get(&self, name: &str) -> Option<String> {
-        self.0.get(name).cloned()
-    }
-}
-
-struct FixedClock(i64);
-
-impl Clock for FixedClock {
-    fn now_unix(&self) -> Result<i64, ClockError> {
-        Ok(self.0)
-    }
-}
-
-struct BytesBody(Vec<u8>);
-
-impl RequestBody for BytesBody {
-    fn read<'a>(&'a self, limit: usize) -> BodyFuture<'a> {
-        let out = if self.0.len() > limit {
-            Err(authsu_app::auth::BodyReadError::TooLarge)
-        } else {
-            Ok(self.0.clone())
-        };
-        Box::pin(async move { out })
-    }
-}
-
-struct SqliteExec<'a>(&'a Connection);
-
-impl BatchExec for SqliteExec<'_> {
-    fn exec<'a>(&'a self, statements: &'a [Statement]) -> BatchFuture<'a> {
-        let outcome = run_batch(self.0, statements);
-        Box::pin(async move { outcome })
-    }
-}
-
-fn open_schema_db() -> Result<Connection, rusqlite::Error> {
-    let conn = Connection::open_in_memory()?;
-    conn.execute_batch("PRAGMA foreign_keys = ON;")?;
-    conn.execute_batch(SCHEMA_SQL)?;
-    Ok(conn)
-}
-
-use common::map_rusqlite_error;
-
-fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>, BatchExecError> {
-    conn.execute_batch("BEGIN;").map_err(map_rusqlite_error)?;
-
-    let mut results = Vec::with_capacity(stmts.len());
-    for stmt in stmts {
-        let step: Result<BatchResult, BatchExecError> = (|| {
-            let mut prepared = conn
-                .prepare(stmt.query.as_ref())
-                .map_err(map_rusqlite_error)?;
-            let col_count = prepared.column_count();
-
-            let params: Vec<rusqlite::types::Value> = stmt
-                .args
-                .iter()
-                .map(|v| match v {
-                    SqlValue::Null => rusqlite::types::Value::Null,
-                    SqlValue::Integer(n) => rusqlite::types::Value::Integer(*n),
-                    SqlValue::Real(f) => rusqlite::types::Value::Real(*f),
-                    SqlValue::Text(s) => rusqlite::types::Value::Text(s.clone()),
-                    SqlValue::Blob(b) => rusqlite::types::Value::Blob(b.clone()),
-                })
-                .collect();
-
-            if col_count == 0 {
-                let changes = prepared
-                    .execute(params_from_iter(params))
-                    .map_err(map_rusqlite_error)?;
-                let changes_i64 =
-                    i64::try_from(changes).map_err(|e| BatchExecError::Protocol(e.to_string()))?;
-                return Ok(BatchResult {
-                    changes: changes_i64,
-                    rows: Vec::new(),
-                });
-            }
-
-            let mut rows_out = Vec::new();
-            let mut rows = prepared
-                .query(params_from_iter(params))
-                .map_err(map_rusqlite_error)?;
-            while let Some(row) = rows
-                .next()
-                .map_err(|e| BatchExecError::Database(e.to_string()))?
-            {
-                let mut vals = Vec::with_capacity(col_count);
-                for i in 0..col_count {
-                    let val = match row
-                        .get_ref(i)
-                        .map_err(|e| BatchExecError::Database(e.to_string()))?
-                    {
-                        ValueRef::Null => SqlValue::Null,
-                        ValueRef::Integer(n) => SqlValue::Integer(n),
-                        ValueRef::Real(f) => SqlValue::Real(f),
-                        ValueRef::Text(bytes) => SqlValue::Text(
-                            std::str::from_utf8(bytes)
-                                .map_err(|e| BatchExecError::Protocol(e.to_string()))?
-                                .to_owned(),
-                        ),
-                        ValueRef::Blob(b) => SqlValue::Blob(b.to_vec()),
-                    };
-                    vals.push(val);
-                }
-                rows_out.push(vals);
-            }
-            Ok(BatchResult {
-                changes: 0,
-                rows: rows_out,
-            })
-        })();
-
-        match step {
-            Ok(res) => results.push(res),
-            Err(err) => {
-                let _ = conn.execute_batch("ROLLBACK;");
-                return Err(err);
-            }
-        }
-    }
-
-    conn.execute_batch("COMMIT;")
-        .map_err(|e| BatchExecError::Database(e.to_string()))?;
-    Ok(results)
+fn standard_env() -> MapEnv {
+    MapEnv(HashMap::from([
+        (SECRET_FIRST_RUN.to_owned(), FIRST_RUN_SECRET.to_owned()),
+        (SECRET_HMAC.to_owned(), HMAC_SECRET.to_owned()),
+        (VAR_API_ORIGIN.to_owned(), API_ORIGIN.to_owned()),
+        (VAR_UI_ORIGIN.to_owned(), UI_ORIGIN.to_owned()),
+    ]))
 }
 
 fn post_json(path: &str) -> RequestMeta {
-    let mut req = RequestMeta::get(path);
-    req.method = "POST".to_owned();
-    req.content_types = vec!["application/json".to_owned()];
+    let mut req = common::post_json(path);
     req.cf_connecting_ip = Some("203.0.113.10".to_owned());
     req.cf_ipcountry = Some("US".to_owned());
     req.cf_ray = Some("abc123-SFO".to_owned());
     req.user_agent = Some("authsu-test/1".to_owned());
     req
-}
-
-fn seed_invitation(
-    conn: &Connection,
-    id: &str,
-    secret: &str,
-    inv_type: &str,
-    num_invites: i64,
-    revoked_at: Option<i64>,
-    expires_at: i64,
-) -> TestResult {
-    let hash = InvitationToken::parse(secret)?.hash().to_vec();
-    conn.execute(
-        "INSERT INTO secrets (id, kind, hash, revoked_at, expires_at, created_at) VALUES (?1, 'invitation', ?2, ?3, ?4, ?5)",
-        rusqlite::params![id, hash, revoked_at, expires_at, TEST_NOW - 100],
-    )?;
-    conn.execute(
-        "INSERT INTO invitations (id, kind, type, label, num_invites) VALUES (?1, 'invitation', ?2, 'test', ?3)",
-        rusqlite::params![id, inv_type, num_invites],
-    )?;
-    Ok(())
 }
 
 fn encode_cose_es256(seed: u8) -> Result<Vec<u8>, Box<dyn std::error::Error>> {
@@ -297,14 +130,10 @@ fn make_finish_body(
     }))
 }
 
-fn table_count(conn: &Connection, table: &str) -> Result<i64, rusqlite::Error> {
-    conn.query_row(&format!("SELECT count(*) FROM {table}"), [], |r| r.get(0))
-}
-
 #[test]
 fn first_run_then_begin_then_finish_persists_every_column() -> TestResult {
     let conn = open_schema_db()?;
-    let env = MapEnv::standard();
+    let env = standard_env();
     let db = SqliteExec(&conn);
     let clock = FixedClock(TEST_NOW);
 
@@ -483,17 +312,14 @@ fn first_run_then_begin_then_finish_persists_every_column() -> TestResult {
 #[test]
 fn bound_org_invitations_and_invitation_time_predicates() -> TestResult {
     let conn = open_schema_db()?;
-    let env = MapEnv::standard();
+    let env = standard_env();
     let db = SqliteExec(&conn);
     let clock = FixedClock(TEST_NOW);
 
     // Seed an existing org and two bound invitations (member and admin).
     let org_id = "01930000-0000-7000-8000-000000000001";
     let founder_id = "01930000-0000-7000-8000-000000000002";
-    conn.execute(
-        "INSERT INTO orgs (id, kind, name, created_by, created_at) VALUES (?1, 'standard', 'Acme', ?2, ?3)",
-        rusqlite::params![org_id, founder_id, TEST_NOW - 100],
-    )?;
+    seed_org(&conn, org_id, "Acme", founder_id)?;
     conn.execute(
         "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?1, ?2, 'admin', ?3, 'standard', ?4)",
         rusqlite::params![founder_id, vec![0x99u8; 32], org_id, TEST_NOW - 100],
@@ -502,31 +328,41 @@ fn bound_org_invitations_and_invitation_time_predicates() -> TestResult {
     // Member invitation revoked in the future (still redeemable at TEST_NOW).
     seed_invitation(
         &conn,
-        "01930000-0000-7000-8000-000000000010",
-        MEMBER_INV_SECRET,
-        "member",
-        1,
-        Some(TEST_NOW + 10),
-        TEST_NOW + 100,
+        SeedInvitation {
+            id: "01930000-0000-7000-8000-000000000010",
+            secret: MEMBER_INV_SECRET,
+            inv_type: "member",
+            num_invites: 1,
+            uses: 0,
+            revoked_at: Some(TEST_NOW + 10),
+            expires_at: TEST_NOW + 100,
+        },
     )?;
-    conn.execute(
-        "INSERT INTO invitation_orgs (invitation_id, org_id, kind, role, created_at) VALUES (?1, ?2, 'standard', 'member', ?3)",
-        rusqlite::params!["01930000-0000-7000-8000-000000000010", org_id, TEST_NOW - 100],
+    bind_org(
+        &conn,
+        "01930000-0000-7000-8000-000000000010",
+        org_id,
+        "member",
     )?;
 
     // Admin org-bound invitation.
     seed_invitation(
         &conn,
-        "01930000-0000-7000-8000-000000000011",
-        ADMIN_INV_SECRET,
-        "member",
-        1,
-        None,
-        TEST_NOW + 100,
+        SeedInvitation {
+            id: "01930000-0000-7000-8000-000000000011",
+            secret: ADMIN_INV_SECRET,
+            inv_type: "member",
+            num_invites: 1,
+            uses: 0,
+            revoked_at: None,
+            expires_at: TEST_NOW + 100,
+        },
     )?;
-    conn.execute(
-        "INSERT INTO invitation_orgs (invitation_id, org_id, kind, role, created_at) VALUES (?1, ?2, 'standard', 'admin', ?3)",
-        rusqlite::params!["01930000-0000-7000-8000-000000000011", org_id, TEST_NOW - 100],
+    bind_org(
+        &conn,
+        "01930000-0000-7000-8000-000000000011",
+        org_id,
+        "admin",
     )?;
 
     for (secret, name, email, want_org_admin, key_seed) in [
@@ -592,12 +428,15 @@ fn duplicate_user_handle_collision_rolls_back_atomically() -> TestResult {
     let conn = open_schema_db()?;
     seed_invitation(
         &conn,
-        "01930000-0000-7000-8000-000000000020",
-        MEMBER_INV_SECRET,
-        "member",
-        5,
-        None,
-        TEST_NOW + 1000,
+        SeedInvitation {
+            id: "01930000-0000-7000-8000-000000000020",
+            secret: MEMBER_INV_SECRET,
+            inv_type: "member",
+            num_invites: 5,
+            uses: 0,
+            revoked_at: None,
+            expires_at: TEST_NOW + 1000,
+        },
     )?;
     let hash = InvitationToken::parse(MEMBER_INV_SECRET)?.hash();
     let db = SqliteExec(&conn);
@@ -617,7 +456,7 @@ fn duplicate_user_handle_collision_rolls_back_atomically() -> TestResult {
                 email: "alice@example.com".to_owned(),
                 picture: "monogram:vermilion:AL".to_owned(),
                 token_hash: hash,
-                invitation_type: "member".to_owned(),
+                invitation_type: InvitationType::Member,
                 credential_row_id: cred_row_id.to_owned(),
                 credential_id: cred_id.to_vec(),
                 public_key: public_key.clone(),
@@ -666,16 +505,59 @@ fn rejects_null_array_and_huge_number_bodies_and_unknown_invitation_type() -> Te
     let conn = open_schema_db()?;
     seed_invitation(
         &conn,
-        "01930000-0000-7000-8000-000000000030",
-        MEMBER_INV_SECRET,
-        "member",
-        10,
-        None,
-        TEST_NOW + 1000,
+        SeedInvitation {
+            id: "01930000-0000-7000-8000-000000000030",
+            secret: MEMBER_INV_SECRET,
+            inv_type: "member",
+            num_invites: 10,
+            uses: 0,
+            revoked_at: None,
+            expires_at: TEST_NOW + 1000,
+        },
     )?;
-    let env = MapEnv::standard();
+    let env = standard_env();
     let db = SqliteExec(&conn);
     let clock = FixedClock(TEST_NOW);
+
+    // Missing config returns 503 not_configured on both /begin and /finish.
+    let empty_env = MapEnv(HashMap::new());
+    let unconfigured_begin = block_on(handle_fetch(
+        &post_json(registration::PATH_BEGIN),
+        &BytesBody(serde_json::to_vec(&json!({
+            "invitationCode": MEMBER_INV_SECRET,
+            "name": "Alice",
+            "email": "alice@example.com"
+        }))?),
+        &db,
+        &empty_env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
+    assert_error(&unconfigured_begin, 503, "not_configured", "not_configured");
+    let unconfigured_finish = block_on(handle_fetch(
+        &post_json(registration::PATH_FINISH),
+        &BytesBody(serde_json::to_vec(&make_finish_body(
+            MEMBER_INV_SECRET,
+            "Alice",
+            "alice@example.com",
+            "",
+            "AAAA",
+            b"cred-unconf",
+            0x11,
+        )?)?),
+        &db,
+        &empty_env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
+    assert_error(
+        &unconfigured_finish,
+        503,
+        "not_configured",
+        "not_configured",
+    );
 
     // Null and array bodies fail normally as invalid_field_type (no null-body quirk).
     for path in [registration::PATH_BEGIN, registration::PATH_FINISH] {
@@ -714,15 +596,19 @@ fn rejects_null_array_and_huge_number_bodies_and_unknown_invitation_type() -> Te
         assert_eq!(body["error"]["code"], "invalid_field_type");
     }
 
-    // Unknown invitation type returns redacted 500 registration_failed.
+    // Unknown invitation type is rejected immediately on /begin as a redacted 500 defect
+    // (unified InvitationType decoding).
     seed_invitation(
         &conn,
-        "01930000-0000-7000-8000-000000000031",
-        ADMIN_INV_SECRET,
-        "e2e_no_role",
-        1,
-        None,
-        TEST_NOW + 1000,
+        SeedInvitation {
+            id: "01930000-0000-7000-8000-000000000031",
+            secret: ADMIN_INV_SECRET,
+            inv_type: "e2e_no_role",
+            num_invites: 1,
+            uses: 0,
+            revoked_at: None,
+            expires_at: TEST_NOW + 1000,
+        },
     )?;
     let begin_resp = block_on(handle_fetch(
         &post_json(registration::PATH_BEGIN),
@@ -737,34 +623,7 @@ fn rejects_null_array_and_huge_number_bodies_and_unknown_invitation_type() -> Te
         &HostCrypto,
         &HostUnicode,
     ))?;
-    assert_eq!(begin_resp.status, 200);
-    let bj: Value = serde_json::from_slice(&begin_resp.body)?;
-    let ch = bj["publicKey"]["challenge"]
-        .as_str()
-        .ok_or("missing challenge")?;
-    let finish_resp = block_on(handle_fetch(
-        &post_json(registration::PATH_FINISH),
-        &BytesBody(serde_json::to_vec(&make_finish_body(
-            ADMIN_INV_SECRET,
-            "Eve",
-            "eve@example.com",
-            "",
-            ch,
-            b"cred-eve",
-            0x55,
-        )?)?),
-        &db,
-        &env,
-        &clock,
-        &HostCrypto,
-        &HostUnicode,
-    ))?;
-    assert_eq!(finish_resp.status, 500);
-    assert_eq!(
-        std::str::from_utf8(&finish_resp.body)?,
-        r#"{"error":{"code":"internal","message":"internal error"}}"#
-    );
-    assert_eq!(finish_resp.log_events[0].code, "registration_failed");
+    assert_error(&begin_resp, 500, "internal", CODE_INVITATION_CHECK_REJECTED);
     assert_eq!(table_count(&conn, "users")?, 0);
 
     // Ignored integer literals on publicKeyAlgorithm.
@@ -833,16 +692,13 @@ fn rejects_null_array_and_huge_number_bodies_and_unknown_invitation_type() -> Te
 #[test]
 fn first_run_invitation_redeems_like_admin_after_existing_user() -> TestResult {
     let conn = open_schema_db()?;
-    let env = MapEnv::standard();
+    let env = standard_env();
     let db = SqliteExec(&conn);
     let clock = FixedClock(TEST_NOW);
 
     let org_id = "01930000-0000-7000-8000-000000000001";
     let existing_id = "01930000-0000-7000-8000-000000000002";
-    conn.execute(
-        "INSERT INTO orgs (id, kind, name, created_by, created_at) VALUES (?1, 'standard', 'Existing', ?2, ?3)",
-        rusqlite::params![org_id, existing_id, TEST_NOW - 100],
-    )?;
+    seed_org(&conn, org_id, "Existing", existing_id)?;
     conn.execute(
         "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?1, ?2, 'admin', ?3, 'standard', ?4)",
         rusqlite::params![existing_id, vec![0x77u8; 32], org_id, TEST_NOW - 100],
@@ -850,12 +706,15 @@ fn first_run_invitation_redeems_like_admin_after_existing_user() -> TestResult {
 
     seed_invitation(
         &conn,
-        "01930000-0000-7000-8000-000000000020",
-        FIRST_RUN_SECRET,
-        "first_run",
-        1,
-        None,
-        TEST_NOW + 100,
+        SeedInvitation {
+            id: "01930000-0000-7000-8000-000000000020",
+            secret: FIRST_RUN_SECRET,
+            inv_type: "first_run",
+            num_invites: 1,
+            uses: 0,
+            revoked_at: None,
+            expires_at: TEST_NOW + 100,
+        },
     )?;
 
     let begin_resp = block_on(handle_fetch(

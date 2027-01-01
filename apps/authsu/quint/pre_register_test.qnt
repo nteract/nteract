@@ -143,4 +143,26 @@ module preRegisterTest {
         assert(lastResponse == RespErr({ status: 403, code: ErrInvalidInvitation })),
         unchanged_all,
       })
+
+  // Half-NULL join (missing or mismatched org row for an org-bound invitation)
+  // returns a 500 internal defect, never silently collapsing to RespOk(None).
+  run halfNullJoinIsDefectNotNullOfferTest = {
+    val activeSecret = Some({ kind: KindInvitation, expiresAt: INV_TTL, revokedAt: None })
+    val boundInv = Some({
+      invType: InvMember,
+      numInvites: 1,
+      uses: 0,
+      boundOrg: Some({ orgId: ORG_ID, role: OrgMember }),
+    })
+    val mismatchedOrg = Some({ id: ORG_ID + 1, name: ORG_NAME_INITIAL })
+    val missingOutcome = decidePreRegister(activeSecret, boundInv, None, TOK_PRESENT, true, 0, false)
+    val mismatchOutcome = decidePreRegister(activeSecret, boundInv, mismatchedOrg, TOK_PRESENT, true, 0, false)
+    init.then(all {
+      assert(missingOutcome == DecisionDefect),
+      assert(responseForOutcome(missingOutcome) == RespErr({ status: 500, code: ErrInternal })),
+      assert(mismatchOutcome == DecisionDefect),
+      assert(responseForOutcome(mismatchOutcome) == RespErr({ status: 500, code: ErrInternal })),
+      unchanged_all,
+    })
+  }
 }

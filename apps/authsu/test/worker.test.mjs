@@ -469,3 +469,133 @@ test("workerd node:crypto P-256 and Unicode NFC seams work end-to-end", async ()
     },
   );
 });
+
+test("POST /api/pre-register enforces boundary limits, config independence, and live org offers in workerd", async () => {
+  const boundCode = "susu_inv_edv2XbaMr24dSyI95lN8x7nAOloEjPObJbUYchtso2U";
+  const recoveryCode = "susu_inv_CgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgoKCgo";
+  const hashOf = (/** @type {string} */ token) => createHash("sha256").update(token).digest();
+
+  // Intentionally omit AUTH_HMAC_SECRET to prove pre-register needs no challenge config.
+  await withWorkerd(
+    { vars: { FIRST_RUN_SECRET: VALID_FIRST_RUN_SECRET } },
+    async ({ origin, openDb }) => {
+      const getRes = await fetch(`${origin}/api/pre-register`, { method: "GET" });
+      assert.equal(getRes.status, 405);
+      assert.equal(getRes.headers.get("allow"), "POST");
+
+      const plainRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "text/plain" },
+        body: JSON.stringify({ invitationCode: VALID_FIRST_RUN_SECRET }),
+      });
+      assert.equal(plainRes.status, 415);
+
+      // Unpromoted FIRST_RUN_SECRET -> 403.
+      const unpromotedRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitationCode: VALID_FIRST_RUN_SECRET }),
+      });
+      assert.equal(unpromotedRes.status, 403);
+      assert.deepEqual(await unpromotedRes.json(), {
+        error: { code: "invalid_invitation", message: "invitation token is not valid" },
+      });
+
+      // Promote first-run -> 200 {"org":null} even without AUTH_HMAC_SECRET.
+      const frRes = await fetch(`${origin}/api/first-run`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+      });
+      assert.equal(frRes.status, 201);
+
+      const baseBody = JSON.stringify({ invitationCode: VALID_FIRST_RUN_SECRET });
+      const atLimitRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: baseBody.padEnd(1024, " "),
+      });
+      assert.equal(atLimitRes.status, 200);
+      assert.deepEqual(await atLimitRes.json(), { org: null });
+
+      const overLimitRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: baseBody.padEnd(1025, " "),
+      });
+      assert.equal(overLimitRes.status, 413);
+      assert.deepEqual(await overLimitRes.json(), {
+        error: { code: "body_too_large", message: "request body is too large" },
+      });
+
+      // Seed bound org invitation + active recovery token sharing susu_inv_ format.
+      const orgId = "01930000-0000-7000-8000-000000000001";
+      const founderId = "01930000-0000-7000-8000-000000000002";
+      const invId = "01930000-0000-7000-8000-000000000010";
+      const recoveryId = "01930000-0000-7000-8000-000000000050";
+      const nowSecs = Math.floor(Date.now() / 1000);
+      let db = openDb();
+      try {
+        db.prepare(
+          "INSERT INTO orgs (id, kind, name, created_by, expires_at, created_at) VALUES (?, 'standard', 'Acme', ?, NULL, ?)",
+        ).run(orgId, founderId, nowSecs - 60);
+        db.prepare(
+          "INSERT INTO users (id, user_handle, role, org_id, org_kind, created_at) VALUES (?, ?, 'admin', ?, 'standard', ?)",
+        ).run(founderId, new Uint8Array(16).fill(0x99), orgId, nowSecs - 60);
+        db.prepare(
+          "INSERT INTO secrets (id, kind, hash, expires_at, created_at) VALUES (?, 'invitation', ?, ?, ?)",
+        ).run(invId, hashOf(boundCode), nowSecs + 3600, nowSecs - 60);
+        db.prepare(
+          "INSERT INTO invitations (id, kind, type, label, num_invites) VALUES (?, 'invitation', 'member', '', 1)",
+        ).run(invId);
+        db.prepare(
+          "INSERT INTO invitation_orgs (invitation_id, org_id, kind, role, created_at) VALUES (?, ?, 'standard', 'admin', ?)",
+        ).run(invId, orgId, nowSecs - 60);
+        db.prepare(
+          "INSERT INTO secrets (id, kind, hash, expires_at, created_at) VALUES (?, 'recovery', ?, ?, ?)",
+        ).run(recoveryId, hashOf(recoveryCode), nowSecs + 3600, nowSecs - 60);
+        db.prepare(
+          "INSERT INTO recovery_tokens (id, kind, target_user_id) VALUES (?, 'recovery', ?)",
+        ).run(recoveryId, founderId);
+      } finally {
+        db.close();
+      }
+
+      const boundRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitationCode: boundCode }),
+      });
+      assert.equal(boundRes.status, 200);
+      const boundText = await boundRes.text();
+      assert.equal(boundText, JSON.stringify({ org: { name: "Acme", role: "admin" } }));
+      assert.ok(!boundText.includes(orgId), "pre-register must not leak org_id");
+
+      db = openDb();
+      try {
+        db.prepare("UPDATE orgs SET name = 'Acme Renamed' WHERE id = ?").run(orgId);
+      } finally {
+        db.close();
+      }
+
+      const renamedRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitationCode: boundCode }),
+      });
+      assert.equal(renamedRes.status, 200);
+      assert.deepEqual(await renamedRes.json(), {
+        org: { name: "Acme Renamed", role: "admin" },
+      });
+
+      const recoveryRes = await fetch(`${origin}/api/pre-register`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ invitationCode: recoveryCode }),
+      });
+      assert.equal(recoveryRes.status, 403);
+      assert.deepEqual(await recoveryRes.json(), {
+        error: { code: "invalid_invitation", message: "invitation token is not valid" },
+      });
+    },
+  );
+});

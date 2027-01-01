@@ -1,14 +1,16 @@
-//! Store operations for passkey registration (`POST /api/register/begin` and
-//! `POST /api/register/finish`).
+//! Store operations for passkey registration (`POST /api/pre-register`,
+//! `POST /api/register/begin`, and `POST /api/register/finish`).
 //!
 //! First-run bootstrap is promoted into a real `first_run` invitation row by
 //! `POST /api/first-run`, so registration queries check only real `secrets` and
 //! `invitations` rows.
 
-use authsu_policy::registration::{ORG_KIND_STANDARD, ORG_ROLE_ADMIN};
+use authsu_policy::registration::{InvitationType, OrgRole, ORG_KIND_STANDARD, ORG_ROLE_ADMIN};
 use serde::Serialize;
 
-use crate::{BatchExecError, BatchResult, OpMeta, SqlValue, Statement, Store, StoreError};
+use crate::{
+    BatchExecError, BatchResult, OpMeta, RowDecodeError, SqlValue, Statement, Store, StoreError,
+};
 
 /// Error code when the advisory invitation lookup fails transiently.
 pub const CODE_INVITATION_CHECK_FAILED: &str = "registration_invitation_check_failed";
@@ -41,43 +43,79 @@ const REGISTRATION_ACCEPT_OP: OpMeta = OpMeta {
     unavailable_message: DESC_REGISTRATION_UNAVAILABLE,
 };
 
+macro_rules! active_secret_predicate {
+    ($now:literal) => {
+        concat!(
+            "(s.revoked_at IS NULL OR s.revoked_at > ",
+            $now,
+            ") AND s.expires_at > ",
+            $now
+        )
+    };
+}
+
+macro_rules! redeemable_invitation_where {
+    ($hash:literal, $kind:literal, $now:literal) => {
+        concat!(
+            "WHERE s.hash = ",
+            $hash,
+            " AND s.kind = ",
+            $kind,
+            " AND ",
+            active_secret_predicate!($now),
+            " AND i.uses < i.num_invites"
+        )
+    };
+}
+
 /// Advisory read for a redeemable invitation's `type`. `create_account` re-checks
 /// every predicate inside the write batch.
-const REDEEMABLE_INVITATION_QUERY: &str = "\
-SELECT i.type AS type \
-FROM secrets s \
-JOIN invitations i ON i.id = s.id AND i.kind = s.kind \
-WHERE s.hash = ?1 \
-  AND s.kind = ?2 \
-  AND (s.revoked_at IS NULL OR s.revoked_at > ?3) \
-  AND s.expires_at > ?3 \
-  AND i.uses < i.num_invites";
+const REDEEMABLE_INVITATION_QUERY: &str = concat!(
+    "SELECT i.type AS type \
+     FROM secrets s \
+     JOIN invitations i ON i.id = s.id AND i.kind = s.kind ",
+    redeemable_invitation_where!("?1", "?2", "?3"),
+);
 
-const INSERT_PERSONAL_ORG_SQL: &str = "\
-INSERT INTO orgs (id, kind, name, created_by, created_at) \
-SELECT ?1, ?2, ?3, ?4, ?5 \
-FROM secrets s \
-JOIN invitations i ON i.id = s.id AND i.kind = s.kind \
-WHERE s.hash = ?6 \
-  AND s.kind = ?7 \
-  AND i.type = ?8 \
-  AND (s.revoked_at IS NULL OR s.revoked_at > ?5) \
-  AND s.expires_at > ?5 \
-  AND i.uses < i.num_invites \
-  AND NOT EXISTS (SELECT 1 FROM invitation_orgs o WHERE o.invitation_id = i.id)";
+/// Advisory read for a redeemable invitation's `type` plus the live organization
+/// name and role it names. Shares [`redeemable_invitation_where!`] with
+/// [`REDEEMABLE_INVITATION_QUERY`].
+const INVITATION_OFFER_QUERY: &str = concat!(
+    "SELECT i.type AS type, g.name AS org_name, o.role AS org_role \
+     FROM secrets s \
+     JOIN invitations i ON i.id = s.id AND i.kind = s.kind \
+     LEFT JOIN invitation_orgs o ON o.invitation_id = i.id \
+     LEFT JOIN orgs g ON g.id = o.org_id AND g.kind = o.kind ",
+    redeemable_invitation_where!("?1", "?2", "?3"),
+);
 
-const INSERT_USER_SQL: &str = "\
-INSERT INTO users (id, user_handle, role, name, email, picture, created_at, org_id) \
-SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, \
-       COALESCE((SELECT o.org_id FROM invitation_orgs o WHERE o.invitation_id = i.id), ?8) \
-FROM secrets s \
-JOIN invitations i ON i.id = s.id AND i.kind = s.kind \
-WHERE s.hash = ?9 \
-  AND s.kind = ?10 \
-  AND i.type = ?11 \
-  AND (s.revoked_at IS NULL OR s.revoked_at > ?7) \
-  AND s.expires_at > ?7 \
-  AND i.uses < i.num_invites";
+const INSERT_PERSONAL_ORG_SQL: &str = concat!(
+    "INSERT INTO orgs (id, kind, name, created_by, created_at) \
+     SELECT ?1, ?2, ?3, ?4, ?5 \
+     FROM secrets s \
+     JOIN invitations i ON i.id = s.id AND i.kind = s.kind \
+     WHERE s.hash = ?6 \
+       AND s.kind = ?7 \
+       AND i.type = ?8 \
+       AND ",
+    active_secret_predicate!("?5"),
+    " AND i.uses < i.num_invites \
+      AND NOT EXISTS (SELECT 1 FROM invitation_orgs o WHERE o.invitation_id = i.id)",
+);
+
+const INSERT_USER_SQL: &str = concat!(
+    "INSERT INTO users (id, user_handle, role, name, email, picture, created_at, org_id) \
+     SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, \
+            COALESCE((SELECT o.org_id FROM invitation_orgs o WHERE o.invitation_id = i.id), ?8) \
+     FROM secrets s \
+     JOIN invitations i ON i.id = s.id AND i.kind = s.kind \
+     WHERE s.hash = ?9 \
+       AND s.kind = ?10 \
+       AND i.type = ?11 \
+       AND ",
+    active_secret_predicate!("?7"),
+    " AND i.uses < i.num_invites",
+);
 
 const REDEEM_INVITATION_SQL: &str = "\
 UPDATE invitations \
@@ -114,6 +152,27 @@ struct CredentialMetadata<'a> {
     fmt: &'static str,
     aaguid: &'a str,
     transports: &'a [String],
+}
+
+/// Organization bound to a redeemable invitation.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitedOrg {
+    /// Live `orgs.name` of the bound organization.
+    pub name: String,
+    /// Validated `invitation_orgs.role`.
+    pub role: OrgRole,
+}
+
+/// What a redeemable invitation offers the person who registers with it.
+///
+/// The type makes half-NULL `(org_name, org_role)` rows and unrecognized
+/// `invitations.type` / `invitation_orgs.role` values unrepresentable.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InvitationOffer {
+    /// Validated `invitations.type`.
+    pub invitation_type: InvitationType,
+    /// Bound organization offer, or `None` when the invitation creates a personal org.
+    pub org: Option<InvitedOrg>,
 }
 
 /// Sanitized caller observations attached to the registration audit event.
@@ -153,7 +212,7 @@ pub struct NewAccount {
     /// SHA-256 hash of the presented invitation token.
     pub token_hash: [u8; 32],
     /// Invitation type observed by [`Store::redeemable_invitation_type`].
-    pub invitation_type: String,
+    pub invitation_type: InvitationType,
     /// Fresh canonical lowercase UUIDv7 for `credentials.id`.
     pub credential_row_id: String,
     /// Authenticator-issued credential ID bytes.
@@ -175,16 +234,29 @@ pub struct NewAccount {
 }
 
 impl Store<'_> {
-    /// Return the `type` of the invitation matching `token_hash` if redeemable
-    /// at `now_unix`, or `None`.
+    /// Return the validated [`InvitationType`] of the invitation matching
+    /// `token_hash` if redeemable at `now_unix`, or `None`.
     pub async fn redeemable_invitation_type(
         &self,
         token_hash: &[u8; 32],
         now_unix: i64,
-    ) -> Result<Option<String>, StoreError> {
+    ) -> Result<Option<InvitationType>, StoreError> {
         let stmt = redeemable_invitation_type_statement(token_hash, now_unix);
         let outcome = self.exec.exec(&[stmt]).await;
         decode_redeemable_invitation_type(outcome)
+    }
+
+    /// Return what the invitation matching `token_hash` offers if redeemable at
+    /// `now_unix`, or `None`. Advisory: [`Store::create_account`] re-checks in
+    /// its write batch.
+    pub async fn invitation_offer(
+        &self,
+        token_hash: &[u8; 32],
+        now_unix: i64,
+    ) -> Result<Option<InvitationOffer>, StoreError> {
+        let stmt = invitation_offer_statement(token_hash, now_unix);
+        let outcome = self.exec.exec(&[stmt]).await;
+        decode_invitation_offer(outcome)
     }
 
     /// Atomically create the personal org (when unbound), user, invitation redemption,
@@ -210,11 +282,85 @@ pub fn redeemable_invitation_type_statement(token_hash: &[u8; 32], now_unix: i64
     )
 }
 
+fn parse_invitation_type(raw_type: &str) -> Result<InvitationType, RowDecodeError> {
+    InvitationType::parse(raw_type).ok_or_else(|| RowDecodeError::TypeMismatch {
+        index: 0,
+        expected: "known invitation type",
+        actual: format!("text({raw_type:?})"),
+    })
+}
+
 /// Decode the outcome of [`redeemable_invitation_type_statement`].
+///
+/// Rejects unrecognized `invitations.type` values as internal defects.
 pub fn decode_redeemable_invitation_type(
     outcome: Result<Vec<BatchResult>, BatchExecError>,
-) -> Result<Option<String>, StoreError> {
-    INVITATION_CHECK_OP.decode_optional_single_row(outcome, |row| row.text())
+) -> Result<Option<InvitationType>, StoreError> {
+    INVITATION_CHECK_OP.decode_optional_single_row(outcome, |row| {
+        let raw_type = row.text()?;
+        parse_invitation_type(&raw_type)
+    })
+}
+
+/// Build the advisory invitation-offer lookup statement for `POST /api/pre-register`.
+#[must_use]
+pub fn invitation_offer_statement(token_hash: &[u8; 32], now_unix: i64) -> Statement {
+    Statement::new(
+        INVITATION_OFFER_QUERY,
+        vec![
+            SqlValue::Blob(token_hash.to_vec()),
+            SqlValue::Text(KIND_INVITATION.to_owned()),
+            SqlValue::Integer(now_unix),
+        ],
+    )
+}
+
+/// Decode the outcome of [`invitation_offer_statement`].
+///
+/// Rejects half-NULL `(org_name, org_role)` rows and unrecognized
+/// `invitations.type` or `invitation_orgs.role` values as internal defects.
+pub fn decode_invitation_offer(
+    outcome: Result<Vec<BatchResult>, BatchExecError>,
+) -> Result<Option<InvitationOffer>, StoreError> {
+    INVITATION_CHECK_OP.decode_optional_single_row(outcome, |row| {
+        let raw_type = row.text()?;
+        let org_name = row.opt_text()?;
+        let org_role = row.opt_text()?;
+
+        let invitation_type = parse_invitation_type(&raw_type)?;
+
+        let org = match (org_name, org_role) {
+            (None, None) => None,
+            (Some(name), Some(raw_role)) => {
+                let role =
+                    OrgRole::parse(&raw_role).ok_or_else(|| RowDecodeError::TypeMismatch {
+                        index: 2,
+                        expected: "known org role",
+                        actual: format!("text({raw_role:?})"),
+                    })?;
+                Some(InvitedOrg { name, role })
+            }
+            (Some(_), None) => {
+                return Err(RowDecodeError::TypeMismatch {
+                    index: 2,
+                    expected: "text matching non-null org_name",
+                    actual: "null".to_owned(),
+                });
+            }
+            (None, Some(_)) => {
+                return Err(RowDecodeError::TypeMismatch {
+                    index: 1,
+                    expected: "text matching non-null org_role",
+                    actual: "null".to_owned(),
+                });
+            }
+        };
+
+        Ok(InvitationOffer {
+            invitation_type,
+            org,
+        })
+    })
 }
 
 /// Build the 6-statement atomic batch for [`Store::create_account`].
@@ -241,7 +387,7 @@ pub fn create_account_statements(account: &NewAccount) -> Result<[Statement; 6],
                 created.clone(),
                 token_hash.clone(),
                 kind_inv.clone(),
-                SqlValue::Text(account.invitation_type.clone()),
+                SqlValue::Text(account.invitation_type.as_str().to_owned()),
             ],
         ),
         Statement::new(
@@ -257,7 +403,7 @@ pub fn create_account_statements(account: &NewAccount) -> Result<[Statement; 6],
                 SqlValue::Text(account.org_id.clone()),
                 token_hash.clone(),
                 kind_inv.clone(),
-                SqlValue::Text(account.invitation_type.clone()),
+                SqlValue::Text(account.invitation_type.as_str().to_owned()),
             ],
         ),
         Statement::new(
@@ -328,5 +474,326 @@ fn nullable_text(value: &str) -> SqlValue {
         SqlValue::Null
     } else {
         SqlValue::Text(value.to_owned())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use authsu_policy::registration::{InvitationType, OrgRole};
+
+    use super::{
+        decode_invitation_offer, decode_redeemable_invitation_type, invitation_offer_statement,
+        redeemable_invitation_type_statement, InvitationOffer, InvitedOrg,
+        CODE_INVITATION_CHECK_FAILED, CODE_INVITATION_CHECK_REJECTED, INVITATION_OFFER_QUERY,
+        KIND_INVITATION, REDEEMABLE_INVITATION_QUERY,
+    };
+    use crate::{BatchExecError, BatchResult, SqlValue, StoreError};
+
+    fn rows_outcome(rows: Vec<Vec<SqlValue>>) -> Result<Vec<BatchResult>, BatchExecError> {
+        Ok(vec![BatchResult { changes: 0, rows }])
+    }
+
+    #[test]
+    fn invitation_offer_statement_shares_redeem_predicates() {
+        let hash = [0x11u8; 32];
+        let now = 1_767_225_600;
+        let offer_stmt = invitation_offer_statement(&hash, now);
+        let redeem_stmt = redeemable_invitation_type_statement(&hash, now);
+
+        assert_eq!(offer_stmt.args, redeem_stmt.args);
+        assert_eq!(
+            offer_stmt.args,
+            vec![
+                SqlValue::Blob(hash.to_vec()),
+                SqlValue::Text(KIND_INVITATION.to_owned()),
+                SqlValue::Integer(now),
+            ]
+        );
+
+        let offer_where = INVITATION_OFFER_QUERY
+            .split_once("WHERE ")
+            .map(|(_, rest)| rest);
+        let redeem_where = REDEEMABLE_INVITATION_QUERY
+            .split_once("WHERE ")
+            .map(|(_, rest)| rest);
+        assert!(offer_where.is_some());
+        assert_eq!(offer_where, redeem_where);
+
+        for fragment in [
+            "SELECT i.type AS type, g.name AS org_name, o.role AS org_role",
+            "FROM secrets s",
+            "JOIN invitations i ON i.id = s.id AND i.kind = s.kind",
+            "LEFT JOIN invitation_orgs o ON o.invitation_id = i.id",
+            "LEFT JOIN orgs g ON g.id = o.org_id AND g.kind = o.kind",
+        ] {
+            assert!(
+                INVITATION_OFFER_QUERY.contains(fragment),
+                "missing SQL fragment: {fragment}"
+            );
+        }
+    }
+
+    #[test]
+    fn decodes_valid_invitation_offers_and_none() {
+        let cases = [
+            (
+                "org member",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                    SqlValue::Text("member".to_owned()),
+                ]],
+                Some(InvitationOffer {
+                    invitation_type: InvitationType::Member,
+                    org: Some(InvitedOrg {
+                        name: "Acme".to_owned(),
+                        role: OrgRole::Member,
+                    }),
+                }),
+            ),
+            (
+                "org admin",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                    SqlValue::Text("admin".to_owned()),
+                ]],
+                Some(InvitationOffer {
+                    invitation_type: InvitationType::Member,
+                    org: Some(InvitedOrg {
+                        name: "Acme".to_owned(),
+                        role: OrgRole::Admin,
+                    }),
+                }),
+            ),
+            (
+                "personal admin",
+                vec![vec![
+                    SqlValue::Text("admin".to_owned()),
+                    SqlValue::Null,
+                    SqlValue::Null,
+                ]],
+                Some(InvitationOffer {
+                    invitation_type: InvitationType::Admin,
+                    org: None,
+                }),
+            ),
+            (
+                "first run",
+                vec![vec![
+                    SqlValue::Text("first_run".to_owned()),
+                    SqlValue::Null,
+                    SqlValue::Null,
+                ]],
+                Some(InvitationOffer {
+                    invitation_type: InvitationType::FirstRun,
+                    org: None,
+                }),
+            ),
+            ("unredeemable or unknown", vec![], None),
+        ];
+
+        for (name, rows, want) in cases {
+            assert_eq!(
+                decode_invitation_offer(rows_outcome(rows)),
+                Ok(want),
+                "case {name:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_defective_invitation_offer_rows() {
+        let cases = [
+            (
+                "two rows",
+                vec![
+                    vec![
+                        SqlValue::Text("member".to_owned()),
+                        SqlValue::Null,
+                        SqlValue::Null,
+                    ],
+                    vec![
+                        SqlValue::Text("admin".to_owned()),
+                        SqlValue::Null,
+                        SqlValue::Null,
+                    ],
+                ],
+            ),
+            (
+                "type is null",
+                vec![vec![SqlValue::Null, SqlValue::Null, SqlValue::Null]],
+            ),
+            (
+                "type is blob",
+                vec![vec![
+                    SqlValue::Blob(b"member".to_vec()),
+                    SqlValue::Null,
+                    SqlValue::Null,
+                ]],
+            ),
+            (
+                "unknown invitation type",
+                vec![vec![
+                    SqlValue::Text("e2e_no_role".to_owned()),
+                    SqlValue::Null,
+                    SqlValue::Null,
+                ]],
+            ),
+            (
+                "org name is integer",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Integer(1),
+                    SqlValue::Text("member".to_owned()),
+                ]],
+            ),
+            (
+                "org name is blob",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Blob(b"Acme".to_vec()),
+                    SqlValue::Text("admin".to_owned()),
+                ]],
+            ),
+            (
+                "role is blob",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                    SqlValue::Blob(b"member".to_vec()),
+                ]],
+            ),
+            (
+                "unknown org role",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                    SqlValue::Text("owner".to_owned()),
+                ]],
+            ),
+            (
+                "half-null org name present role null",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                    SqlValue::Null,
+                ]],
+            ),
+            (
+                "half-null org name null role present",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Null,
+                    SqlValue::Text("member".to_owned()),
+                ]],
+            ),
+            (
+                "too few columns",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                ]],
+            ),
+            (
+                "too many columns",
+                vec![vec![
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("Acme".to_owned()),
+                    SqlValue::Text("member".to_owned()),
+                    SqlValue::Text("extra".to_owned()),
+                ]],
+            ),
+            ("empty row", vec![vec![]]),
+        ];
+
+        for (name, rows) in cases {
+            let err = decode_invitation_offer(rows_outcome(rows));
+            assert!(
+                matches!(
+                    err,
+                    Err(StoreError::Defect {
+                        code: CODE_INVITATION_CHECK_REJECTED,
+                        ..
+                    })
+                ),
+                "case {name:?} got {err:?}"
+            );
+        }
+
+        // Wrong batch result count is also a defect.
+        assert!(matches!(
+            decode_invitation_offer(Ok(vec![])),
+            Err(StoreError::Defect {
+                code: CODE_INVITATION_CHECK_REJECTED,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn decodes_redeemable_invitation_type_and_rejects_unknown_values() {
+        assert_eq!(
+            decode_redeemable_invitation_type(rows_outcome(vec![vec![SqlValue::Text(
+                "first_run".to_owned()
+            )]])),
+            Ok(Some(InvitationType::FirstRun))
+        );
+        assert_eq!(
+            decode_redeemable_invitation_type(rows_outcome(vec![vec![SqlValue::Text(
+                "member".to_owned()
+            )]])),
+            Ok(Some(InvitationType::Member))
+        );
+        assert_eq!(
+            decode_redeemable_invitation_type(rows_outcome(vec![vec![SqlValue::Text(
+                "admin".to_owned()
+            )]])),
+            Ok(Some(InvitationType::Admin))
+        );
+        assert_eq!(
+            decode_redeemable_invitation_type(rows_outcome(vec![])),
+            Ok(None)
+        );
+        assert!(matches!(
+            decode_redeemable_invitation_type(rows_outcome(vec![vec![SqlValue::Text(
+                "e2e_no_role".to_owned()
+            )]])),
+            Err(StoreError::Defect {
+                code: CODE_INVITATION_CHECK_REJECTED,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn classifies_invitation_offer_exec_errors() {
+        assert!(matches!(
+            decode_invitation_offer(Err(BatchExecError::Database(
+                "D1_ERROR: overloaded".to_owned()
+            ))),
+            Err(StoreError::Unavailable {
+                code: CODE_INVITATION_CHECK_FAILED,
+                message: "registration is temporarily unavailable",
+                ..
+            })
+        ));
+        assert!(matches!(
+            decode_invitation_offer(Err(BatchExecError::Protocol("bad frame".to_owned()))),
+            Err(StoreError::Unavailable {
+                code: CODE_INVITATION_CHECK_FAILED,
+                message: "registration is temporarily unavailable",
+                ..
+            })
+        ));
+        assert!(matches!(
+            decode_invitation_offer(Err(BatchExecError::Database(
+                "SQLITE_CONSTRAINT_CHECK: bad".to_owned()
+            ))),
+            Err(StoreError::Defect {
+                code: CODE_INVITATION_CHECK_REJECTED,
+                ..
+            })
+        ));
     }
 }

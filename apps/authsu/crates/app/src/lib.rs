@@ -69,6 +69,7 @@ macro_rules! define_routes {
 define_routes! {
     Health => (health::ROUTE, health::handle_health),
     FirstRun => (firstrun::ROUTE, firstrun::handle_post),
+    PreRegister => (registration::ROUTE_PRE_REGISTER, registration::handle_pre_register, with_body),
     RegisterBegin => (registration::ROUTE_BEGIN, registration::handle_begin, with_body),
     RegisterFinish => (registration::ROUTE_FINISH, registration::handle_finish, with_body),
 }
