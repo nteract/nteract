@@ -469,7 +469,11 @@ function makeFirstRunDriver(ctx) {
         case "startFirstRun": {
           const rid = String(requirePick(picks, "rid"));
           assert.equal(inFlight.has(rid), false, `request ${rid} already active`);
-          const promise = ctx.request("/api/first-run", { method: "POST", reqId: rid });
+          const promise = ctx.request("/api/first-run", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            reqId: rid,
+          });
           inFlight.set(rid, promise);
           const arrived = await ctx.awaitGate(rid);
           assert.equal(arrived.status, "parked", `expected ${rid} to park at batch #1`);

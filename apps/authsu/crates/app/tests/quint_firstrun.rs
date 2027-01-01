@@ -124,6 +124,7 @@ impl DriverEnv {
         let gate = Rc::new(GateState::default());
         let mut req = RequestMeta::get(firstrun::PATH);
         req.method = "POST".to_owned();
+        req.content_types = vec!["application/json".to_owned()];
         Self {
             req,
             body: EmptyBody,
@@ -196,6 +197,8 @@ impl<'a> ConcurrencyDriver<'a> {
             db,
             &self.env.env,
             &self.env.clock,
+            &authsu_app::auth::HostCrypto,
+            &authsu_app::input::HostUnicode,
         ));
         let mut cx = Context::from_waker(Waker::noop());
         match fut.as_mut().poll(&mut cx) {
@@ -274,6 +277,8 @@ impl<'a> ConcurrencyDriver<'a> {
             db,
             &self.env.env,
             &self.env.clock,
+            &authsu_app::auth::HostCrypto,
+            &authsu_app::input::HostUnicode,
         ));
         let mut cx = Context::from_waker(Waker::noop());
         match fut.as_mut().poll(&mut cx) {

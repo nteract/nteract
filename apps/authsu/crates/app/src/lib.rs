@@ -12,6 +12,7 @@
 
 pub mod firstrun;
 pub mod health;
+pub mod registration;
 
 pub use authsu_auth as auth;
 pub use authsu_http as http;
@@ -21,17 +22,19 @@ pub use authsu_store as store;
 
 use std::sync::OnceLock;
 
-use authsu_auth::{Clock, RequestBody, RequestContext, RouteSpec, RouteTable, RouteTableError};
+use authsu_auth::{
+    Clock, Crypto, RequestBody, RequestContext, RouteSpec, RouteTable, RouteTableError,
+};
 use authsu_http::cors::{self, CorsDecision, CorsPaths};
 use authsu_http::{ApiError, ErrorKind, RequestMeta, Response};
-use authsu_input::Env;
+use authsu_input::{Env, Unicode};
 use authsu_store::{BatchExec, Store};
 
 static ROUTES: OnceLock<Result<RouteTable<RouteId>, RouteTableError>> = OnceLock::new();
 static CORS_PATHS: CorsPaths = CorsPaths::EMPTY;
 
 macro_rules! define_routes {
-    ($( $id:ident => ($spec:expr, $handler:path) ),* $(,)?) => {
+    ($( $id:ident => ($spec:expr, $handler:path $(, $mode:ident)?) ),* $(,)?) => {
         /// Compile-time route identifier for static, allocation-free dispatch.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub enum RouteId {
@@ -48,17 +51,26 @@ macro_rules! define_routes {
         async fn dispatch_route(
             id: RouteId,
             ctx: &RequestContext<'_>,
+            body: Vec<u8>,
         ) -> Result<Response, ApiError> {
             match id {
-                $( RouteId::$id => $handler(ctx).await, )*
+                $( RouteId::$id => define_routes!(@call $handler, ctx, body $(, $mode)?), )*
             }
         }
+    };
+    (@call $handler:path, $ctx:expr, $body:expr) => {
+        $handler($ctx).await
+    };
+    (@call $handler:path, $ctx:expr, $body:expr, with_body) => {
+        $handler($ctx, &$body).await
     };
 }
 
 define_routes! {
     Health => (health::ROUTE, health::handle_health),
     FirstRun => (firstrun::ROUTE, firstrun::handle_post),
+    RegisterBegin => (registration::ROUTE_BEGIN, registration::handle_begin, with_body),
+    RegisterFinish => (registration::ROUTE_FINISH, registration::handle_finish, with_body),
 }
 
 /// Build and validate the service's full route table.
@@ -78,17 +90,32 @@ pub const fn cors_paths() -> CorsPaths {
 }
 
 /// Handle a single incoming HTTP request asynchronously over platform ports.
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_fetch(
     req: &RequestMeta,
     body: &dyn RequestBody,
     db: &dyn BatchExec,
     env: &dyn Env,
     clock: &dyn Clock,
+    crypto: &dyn Crypto,
+    unicode: &dyn Unicode,
 ) -> Response {
-    handle_fetch_with_routes(route_table(), &CORS_PATHS, req, body, db, env, clock).await
+    handle_fetch_with_routes(
+        route_table(),
+        &CORS_PATHS,
+        req,
+        body,
+        db,
+        env,
+        clock,
+        crypto,
+        unicode,
+    )
+    .await
 }
 
 /// Handle a single incoming HTTP request against an explicit route table and CORS config.
+#[allow(clippy::too_many_arguments)]
 pub async fn handle_fetch_with(
     routes: &RouteTable<RouteId>,
     paths: &CorsPaths,
@@ -97,10 +124,24 @@ pub async fn handle_fetch_with(
     db: &dyn BatchExec,
     env: &dyn Env,
     clock: &dyn Clock,
+    crypto: &dyn Crypto,
+    unicode: &dyn Unicode,
 ) -> Response {
-    handle_fetch_with_routes(Ok(routes), paths, req, body, db, env, clock).await
+    handle_fetch_with_routes(
+        Ok(routes),
+        paths,
+        req,
+        body,
+        db,
+        env,
+        clock,
+        crypto,
+        unicode,
+    )
+    .await
 }
 
+#[allow(clippy::too_many_arguments)]
 async fn handle_fetch_with_routes(
     routes: Result<&RouteTable<RouteId>, &RouteTableError>,
     paths: &CorsPaths,
@@ -109,6 +150,8 @@ async fn handle_fetch_with_routes(
     db: &dyn BatchExec,
     env: &dyn Env,
     clock: &dyn Clock,
+    crypto: &dyn Crypto,
+    unicode: &dyn Unicode,
 ) -> Response {
     match cors::evaluate(req, paths, env) {
         CorsDecision::ShortCircuit(response) => response,
@@ -119,6 +162,8 @@ async fn handle_fetch_with_routes(
                         req,
                         env,
                         clock,
+                        crypto,
+                        unicode,
                         store: Store::new(db),
                     };
                     routes.dispatch(&ctx, body, dispatch_route).await
@@ -143,10 +188,12 @@ mod tests {
     use std::future::Future;
     use std::task::{Context, Poll, Waker};
 
-    use authsu_auth::{BodyFuture, BodyReadError, Clock, ClockError, RequestBody, RouteTableError};
+    use authsu_auth::{
+        BodyFuture, BodyReadError, Clock, ClockError, HostCrypto, RequestBody, RouteTableError,
+    };
     use authsu_http::cors::CorsPaths;
     use authsu_http::{Method, RequestMeta};
-    use authsu_input::{Env, VAR_UI_ORIGIN};
+    use authsu_input::{Env, HostUnicode, VAR_UI_ORIGIN};
     use authsu_store::{BatchExec, BatchFuture, Statement};
 
     use super::handle_fetch_with_routes;
@@ -203,6 +250,8 @@ mod tests {
             &UnusedDb,
             &UiEnv,
             &UnusedClock,
+            &HostCrypto,
+            &HostUnicode,
         ));
         let Poll::Ready(response) = future
             .as_mut()

@@ -5,13 +5,15 @@ use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
-use authsu_app::auth::{BodyFuture, BodyReadError, Clock, ClockError, Credential, RequestBody};
+use authsu_app::auth::{
+    BodyFuture, BodyReadError, Clock, ClockError, Credential, HostCrypto, RequestBody,
+};
 use authsu_app::firstrun;
 use authsu_app::health;
 use authsu_app::http::{
     BodyLimit, Media, Method, RequestMeta, Response, DEFAULT_MAX_BODY, MAX_PATH_BYTES,
 };
-use authsu_app::input::{Env, InvitationToken, SECRET_FIRST_RUN, VAR_UI_ORIGIN};
+use authsu_app::input::{Env, HostUnicode, InvitationToken, SECRET_FIRST_RUN, VAR_UI_ORIGIN};
 use authsu_app::policy::firstrun::{decide_first_run, FirstRunDecision};
 use authsu_app::store::{
     BatchExec, BatchExecError, BatchFuture, BatchResult, FirstRunState, SqlValue, Statement,
@@ -126,6 +128,7 @@ impl Clock for FailingClock {
 fn post_req(path: &str) -> RequestMeta {
     let mut req = RequestMeta::get(path);
     req.method = "POST".to_owned();
+    req.content_types = vec!["application/json".to_owned()];
     req
 }
 
@@ -206,7 +209,7 @@ fn route_table_and_firstrun_declaration_are_valid() -> TestResult {
     assert_eq!(route.method, Method::Post);
     assert_eq!(route.path, "/api/first-run");
     assert_eq!(route.credential, Credential::None);
-    assert_eq!(route.media, Media::None);
+    assert_eq!(route.media, Media::Json);
     assert_eq!(route.body_limit, BodyLimit::Default);
     Ok(())
 }
@@ -345,7 +348,15 @@ fn firstrun_post_matrix_and_lazy_secret_reads() -> TestResult {
         let body = FakeBody::empty();
         let req = post_req(firstrun::PATH);
         let clock = FixedClock(TEST_NOW);
-        let resp = block_on(handle_fetch(&req, &body, &db, &env, &clock))?;
+        let resp = block_on(handle_fetch(
+            &req,
+            &body,
+            &db,
+            &env,
+            &clock,
+            &HostCrypto,
+            &HostUnicode,
+        ))?;
 
         assert_eq!(db.calls.get(), case.want_db_calls);
         assert_eq!(resp.status, case.want_status);
@@ -409,11 +420,41 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     let db = FakeDb::unused();
 
     let clock = FixedClock(TEST_NOW);
+    // Missing Content-Type on POST is refused with 415 before body, DB, or env.
+    let mut missing_type = RequestMeta::get(firstrun::PATH);
+    missing_type.method = "POST".to_owned();
+    let body = FakeBody::empty();
+    let resp = block_on(handle_fetch(
+        &missing_type,
+        &body,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
+    assert_eq!(resp.status, 415);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"error":{"code":"unsupported_media_type","message":"request Content-Type must be application/json"}}"#
+    );
+    assert_eq!(body.calls.get(), 0);
+    assert_eq!(db.calls.get(), 0);
+    assert_eq!(env.read_count(SECRET_FIRST_RUN), 0);
+
     for method in ["GET", "PUT", "DELETE"] {
         let mut req = RequestMeta::get(firstrun::PATH);
         req.method = method.to_owned();
         let body = FakeBody::of_len(DEFAULT_MAX_BODY + 1);
-        let resp = block_on(handle_fetch(&req, &body, &db, &env, &clock))?;
+        let resp = block_on(handle_fetch(
+            &req,
+            &body,
+            &db,
+            &env,
+            &clock,
+            &HostCrypto,
+            &HostUnicode,
+        ))?;
         assert_eq!(resp.status, 405);
         assert_eq!(resp.header("Allow"), Some("POST"));
         assert_eq!(resp.header("Cache-Control"), Some("no-store"));
@@ -424,7 +465,15 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     let mut oversized_query = post_req(firstrun::PATH);
     oversized_query.raw_query = "a".repeat(DEFAULT_MAX_BODY + 1);
     let body = FakeBody::of_len(DEFAULT_MAX_BODY + 1);
-    let resp = block_on(handle_fetch(&oversized_query, &body, &db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &oversized_query,
+        &body,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 413);
     assert_eq!(body.calls.get(), 0);
     assert_eq!(
@@ -435,7 +484,15 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
     // Oversized path rejected with 404 before reading body or DB.
     let oversized_path = post_req(&format!("/{}", "x".repeat(MAX_PATH_BYTES + 1)));
     let body = FakeBody::empty();
-    let resp = block_on(handle_fetch(&oversized_path, &body, &db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &oversized_path,
+        &body,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 404);
     assert_eq!(body.calls.get(), 0);
 
@@ -453,6 +510,8 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
         &db,
         &env_with_origin,
         &clock,
+        &HostCrypto,
+        &HostUnicode,
     ))?;
     assert_eq!(resp.status, 413);
     assert_eq!(oversized_body.calls.get(), 1);
@@ -475,6 +534,8 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
         &db,
         &env,
         &clock,
+        &HostCrypto,
+        &HostUnicode,
     ))?;
     assert_eq!(resp.status, 500);
     assert_eq!(
@@ -498,6 +559,8 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
             &ok_db,
             &env,
             &clock,
+            &HostCrypto,
+            &HostUnicode,
         ))?;
         assert_eq!(resp.status, 200);
         assert_eq!(body.calls.get(), 1);
@@ -512,6 +575,8 @@ fn http_method_and_size_bounds_refuse_before_db_or_env() -> TestResult {
         &empty_db,
         &env,
         &FailingClock,
+        &HostCrypto,
+        &HostUnicode,
     ))?;
     assert_eq!(resp.status, 500);
     assert_eq!(
@@ -548,6 +613,8 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
         &db,
         &env,
         &clock,
+        &HostCrypto,
+        &HostUnicode,
     ))?;
     assert_eq!(resp.status, 204);
     assert_eq!(
@@ -574,6 +641,8 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
         &db,
         &env,
         &clock,
+        &HostCrypto,
+        &HostUnicode,
     ))?;
     assert_eq!(resp.status, 200);
     assert_eq!(resp.header("Vary"), Some("Origin"));
@@ -588,6 +657,8 @@ fn cors_preflight_and_credentialed_headers_behave_correctly() -> TestResult {
         &db,
         &env,
         &clock,
+        &HostCrypto,
+        &HostUnicode,
     ))?;
     assert_eq!(resp.status, 200);
     assert_eq!(resp.header("Vary"), Some("Origin"));
@@ -628,4 +699,129 @@ fn decide_first_run_pure_function_covers_all_branches() {
         decide_first_run(FirstRunState::default(), false),
         FirstRunDecision::MissingSecret
     );
+}
+
+#[test]
+fn firstrun_promote_uses_independent_uuidv7_label_and_never_leaks_secret_or_hash() -> TestResult {
+    struct CapturingDb {
+        outcomes: RefCell<VecDeque<Result<Vec<BatchResult>, BatchExecError>>>,
+        captured: RefCell<Vec<Vec<Statement>>>,
+    }
+
+    impl BatchExec for CapturingDb {
+        fn exec<'a>(&'a self, statements: &'a [Statement]) -> BatchFuture<'a> {
+            self.captured.borrow_mut().push(statements.to_vec());
+            let outcome = self.outcomes.borrow_mut().pop_front().unwrap_or_else(|| {
+                Err(BatchExecError::Protocol(
+                    "DB called more times than expected".to_owned(),
+                ))
+            });
+            Box::pin(async move { outcome })
+        }
+    }
+
+    let token_hash = InvitationToken::parse(VALID_SECRET)?.hash();
+    let hash_prefix_hex: String = token_hash[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    let hash_hex: String = token_hash.iter().map(|b| format!("{b:02x}")).collect();
+    let env = TrackingEnv::new(&[(SECRET_FIRST_RUN, VALID_SECRET)]);
+    let clock = FixedClock(TEST_NOW);
+
+    let mut seen_ids = Vec::new();
+    for _ in 0..2 {
+        let db = CapturingDb {
+            outcomes: RefCell::new(VecDeque::from([
+                FakeDb::state_outcome(FirstRunState::default()),
+                Ok(vec![
+                    BatchResult {
+                        changes: 1,
+                        rows: vec![],
+                    },
+                    BatchResult {
+                        changes: 1,
+                        rows: vec![],
+                    },
+                ]),
+            ])),
+            captured: RefCell::new(Vec::new()),
+        };
+
+        let resp = block_on(handle_fetch(
+            &post_req(firstrun::PATH),
+            &FakeBody::empty(),
+            &db,
+            &env,
+            &clock,
+            &HostCrypto,
+            &HostUnicode,
+        ))?;
+        assert_eq!(resp.status, 201);
+
+        let batches = db.captured.borrow();
+        let promote = &batches[1];
+        assert_eq!(promote.len(), 2);
+
+        let (SqlValue::Text(secret_id), SqlValue::Text(inv_id), SqlValue::Text(label)) = (
+            &promote[0].args[0],
+            &promote[1].args[0],
+            &promote[1].args[2],
+        ) else {
+            return Err("unexpected argument types in promote batch".into());
+        };
+        assert_eq!(secret_id, inv_id);
+        assert_eq!(label, "First run: initial administrator");
+        assert_eq!(inv_id.len(), 36);
+        assert_eq!(inv_id.as_bytes()[14], b'7', "invitation id must be UUIDv7");
+        assert!(
+            matches!(inv_id.as_bytes()[19], b'8' | b'9' | b'a' | b'b'),
+            "invitation id must have RFC 4122 variant"
+        );
+        let id_hex = inv_id.replace('-', "");
+        assert_ne!(
+            id_hex, hash_prefix_hex,
+            "invitation id must never be derived from secret hash"
+        );
+        assert_secret_not_leaked(&resp, VALID_SECRET)?;
+        let resp_blob = format!("{}{:?}", std::str::from_utf8(&resp.body)?, resp.headers);
+        assert!(!resp_blob.contains(&hash_hex));
+        assert!(!resp_blob.contains(&hash_hex.to_ascii_uppercase()));
+        assert!(!resp_blob.contains(inv_id.as_str()));
+        seen_ids.push(inv_id.clone());
+    }
+    assert_ne!(
+        seen_ids[0], seen_ids[1],
+        "independent promotions of the same secret must generate distinct UUIDv7 ids"
+    );
+    Ok(())
+}
+
+#[test]
+fn firstrun_secret_hash_collision_returns_409_first_run_blocked() -> TestResult {
+    let env = TrackingEnv::new(&[(SECRET_FIRST_RUN, VALID_SECRET)]);
+    let db = FakeDb::of_outcomes(vec![
+        FakeDb::state_outcome(FirstRunState::default()),
+        Err(BatchExecError::Database(
+            "SQLITE_CONSTRAINT_UNIQUE: secrets.hash".to_owned(),
+        )),
+    ]);
+    let clock = FixedClock(TEST_NOW);
+
+    let resp = block_on(handle_fetch(
+        &post_req(firstrun::PATH),
+        &FakeBody::empty(),
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
+    assert_eq!(resp.status, 409);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"error":{"code":"first_run_blocked","message":"first-run setup cannot finish with this database: wipe it and redeploy"}}"#
+    );
+    assert_secret_not_leaked(&resp, VALID_SECRET)?;
+    Ok(())
 }

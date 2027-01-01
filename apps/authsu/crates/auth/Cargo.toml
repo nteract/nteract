@@ -10,7 +10,18 @@ publish.workspace = true
 authsu-http = { path = "../http" }
 authsu-input = { path = "../input" }
 authsu-store = { path = "../store" }
+base64 = { workspace = true }
+cbor4ii = { workspace = true }
+hmac = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+sha2 = { workspace = true }
+subtle = { workspace = true }
 thiserror = { workspace = true }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+getrandom = { workspace = true }
+p256 = { workspace = true }
 
 [lints]
 workspace = true

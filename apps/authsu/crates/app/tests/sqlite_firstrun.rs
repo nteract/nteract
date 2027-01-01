@@ -1,19 +1,22 @@
 //! Real SQLite integration tests for first-run queries against `migrations/0001_schema.sql`.
 
+mod common;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::task::{Context, Poll, Waker};
 
-use authsu_app::auth::{map_store_error, BodyFuture, Clock, ClockError, RequestBody};
+use authsu_app::auth::{map_store_error, BodyFuture, Clock, ClockError, HostCrypto, RequestBody};
 use authsu_app::firstrun;
 use authsu_app::handle_fetch;
 use authsu_app::http::RequestMeta;
-use authsu_app::input::{Env, InvitationToken, SECRET_FIRST_RUN};
+use authsu_app::input::{Env, HostUnicode, InvitationToken, SECRET_FIRST_RUN};
 use authsu_app::store::{
     decode_first_run_state, decode_promote_first_run, first_run_state_statement,
     promote_first_run_statements, BatchExec, BatchExecError, BatchFuture, BatchResult,
     FirstRunState, PromoteFirstRunOutcome, SqlValue, Statement, CODE_FIRST_RUN_CHECK_FAILED,
-    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_TTL_SECS, INVITATION_FIRST_RUN,
+    CODE_FIRST_RUN_CHECK_REJECTED, FIRST_RUN_INVITATION_LABEL, FIRST_RUN_INVITATION_TTL_SECS,
+    INVITATION_FIRST_RUN,
 };
 use rusqlite::{params_from_iter, types::ValueRef, Connection};
 
@@ -76,19 +79,21 @@ fn open_schema_db() -> Result<Connection, rusqlite::Error> {
 fn post_req(path: &str) -> RequestMeta {
     let mut req = RequestMeta::get(path);
     req.method = "POST".to_owned();
+    req.content_types = vec!["application/json".to_owned()];
     req
 }
 
+use common::map_rusqlite_error;
+
 fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>, BatchExecError> {
-    conn.execute_batch("BEGIN;")
-        .map_err(|e| BatchExecError::Database(e.to_string()))?;
+    conn.execute_batch("BEGIN;").map_err(map_rusqlite_error)?;
 
     let mut results = Vec::with_capacity(stmts.len());
     for stmt in stmts {
         let step: Result<BatchResult, BatchExecError> = (|| {
             let mut prepared = conn
                 .prepare(stmt.query.as_ref())
-                .map_err(|e| BatchExecError::Database(e.to_string()))?;
+                .map_err(map_rusqlite_error)?;
             let col_count = prepared.column_count();
 
             let params: Vec<rusqlite::types::Value> = stmt
@@ -106,7 +111,7 @@ fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>,
             if col_count == 0 {
                 let changes = prepared
                     .execute(params_from_iter(params))
-                    .map_err(|e| BatchExecError::Database(e.to_string()))?;
+                    .map_err(map_rusqlite_error)?;
                 let changes_i64 =
                     i64::try_from(changes).map_err(|e| BatchExecError::Protocol(e.to_string()))?;
                 return Ok(BatchResult {
@@ -118,17 +123,11 @@ fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>,
             let mut rows_out = Vec::new();
             let mut rows = prepared
                 .query(params_from_iter(params))
-                .map_err(|e| BatchExecError::Database(e.to_string()))?;
-            while let Some(row) = rows
-                .next()
-                .map_err(|e| BatchExecError::Database(e.to_string()))?
-            {
+                .map_err(map_rusqlite_error)?;
+            while let Some(row) = rows.next().map_err(map_rusqlite_error)? {
                 let mut vals = Vec::with_capacity(col_count);
                 for i in 0..col_count {
-                    let val = match row
-                        .get_ref(i)
-                        .map_err(|e| BatchExecError::Database(e.to_string()))?
-                    {
+                    let val = match row.get_ref(i).map_err(map_rusqlite_error)? {
                         ValueRef::Null => SqlValue::Null,
                         ValueRef::Integer(n) => SqlValue::Integer(n),
                         ValueRef::Real(f) => SqlValue::Real(f),
@@ -159,8 +158,7 @@ fn run_batch(conn: &Connection, stmts: &[Statement]) -> Result<Vec<BatchResult>,
         }
     }
 
-    conn.execute_batch("COMMIT;")
-        .map_err(|e| BatchExecError::Database(e.to_string()))?;
+    conn.execute_batch("COMMIT;").map_err(map_rusqlite_error)?;
     Ok(results)
 }
 
@@ -270,14 +268,24 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
     let req = post_req(firstrun::PATH);
 
     // 1. Empty DB + valid secret -> 201 Created, promotes single-use admin invitation.
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &req,
+        &EmptyBody,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 201);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
         r#"{"status":"invitation_pending"}"#
     );
 
-    let (inv_type, num_invites, uses, hash, created_at, expires_at): (
+    let (inv_id, inv_type, inv_label, num_invites, uses, hash, created_at, expires_at): (
+        String,
+        String,
         String,
         i64,
         i64,
@@ -285,7 +293,7 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
         i64,
         i64,
     ) = conn.query_row(
-        "SELECT i.type, i.num_invites, i.uses, s.hash, s.created_at, s.expires_at
+        "SELECT i.id, i.type, i.label, i.num_invites, i.uses, s.hash, s.created_at, s.expires_at
          FROM invitations i
          JOIN secrets s ON s.id = i.id AND s.kind = i.kind",
         [],
@@ -297,18 +305,41 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
                 r.get(3)?,
                 r.get(4)?,
                 r.get(5)?,
+                r.get(6)?,
+                r.get(7)?,
             ))
         },
     )?;
+    let expected_hash = InvitationToken::parse(VALID_SECRET)?.hash();
+    let hash_prefix_hex: String = expected_hash[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect();
+    assert_eq!(inv_id.len(), 36);
+    assert_eq!(inv_id.as_bytes()[14], b'7', "invitation id must be UUIDv7");
+    assert_ne!(
+        inv_id.replace('-', ""),
+        hash_prefix_hex,
+        "invitation id must not be derived from secret hash"
+    );
     assert_eq!(inv_type, INVITATION_FIRST_RUN);
+    assert_eq!(inv_label, FIRST_RUN_INVITATION_LABEL);
     assert_eq!(num_invites, 1);
     assert_eq!(uses, 0);
-    assert_eq!(hash, InvitationToken::parse(VALID_SECRET)?.hash().to_vec());
+    assert_eq!(hash, expected_hash.to_vec());
     assert_eq!(created_at, TEST_NOW);
     assert_eq!(expires_at, TEST_NOW + FIRST_RUN_INVITATION_TTL_SECS);
 
     // 2. Repeated POST -> 200 OK (idempotent, no second promotion).
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &req,
+        &EmptyBody,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 200);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
@@ -319,6 +350,7 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
 
     // 3. Direct promote batch on non-empty DB returns Skipped without inserting.
     let stmts = promote_first_run_statements(
+        "01930000-0000-7000-8000-000000000099",
         &[0x55u8; 32],
         TEST_NOW,
         TEST_NOW + FIRST_RUN_INVITATION_TTL_SECS,
@@ -332,7 +364,15 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
         "01930000-0000-7000-8000-000000000010",
         "01930000-0000-7000-8000-000000000020",
     )?;
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &req,
+        &EmptyBody,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 409);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
@@ -342,7 +382,15 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
     // 5. Sweep invitations after user exists -> still 409 invitation_accepted.
     conn.execute("DELETE FROM invitations", [])?;
     conn.execute("DELETE FROM secrets WHERE kind = 'invitation'", [])?;
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &req,
+        &EmptyBody,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 409);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
@@ -358,7 +406,15 @@ fn end_to_end_handle_fetch_against_real_sqlite() -> TestResult {
         "member",
         0x01,
     )?;
-    let resp = block_on(handle_fetch(&req, &EmptyBody, &blocked_db, &env, &clock))?;
+    let resp = block_on(handle_fetch(
+        &req,
+        &EmptyBody,
+        &blocked_db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
     assert_eq!(resp.status, 409);
     assert_eq!(
         std::str::from_utf8(&resp.body)?,
@@ -535,5 +591,45 @@ fn decode_first_run_state_rejects_malformed_shapes_and_classifies_failures() -> 
         assert_eq!(client_msg, "first-run status is temporarily unavailable");
         assert!(!client_msg.contains(VALID_SECRET));
     }
+    Ok(())
+}
+
+#[test]
+fn secret_hash_collision_returns_first_run_blocked_conflict() -> TestResult {
+    let conn = open_schema_db()?;
+    let hash = InvitationToken::parse(VALID_SECRET)?.hash();
+    conn.execute(
+        "INSERT INTO secrets (id, kind, hash, expires_at, created_at) VALUES (?1, 'session', ?2, 2000000000, 1700000000)",
+        rusqlite::params!["01930000-0000-7000-8000-00000000f201", hash.as_slice()],
+    )?;
+
+    let env = MapEnv(HashMap::from([(
+        SECRET_FIRST_RUN.to_owned(),
+        VALID_SECRET.to_owned(),
+    )]));
+    let db = SqliteExec(&conn);
+    let clock = FixedClock(TEST_NOW);
+    let resp = block_on(handle_fetch(
+        &post_req(firstrun::PATH),
+        &EmptyBody,
+        &db,
+        &env,
+        &clock,
+        &HostCrypto,
+        &HostUnicode,
+    ))?;
+
+    assert_eq!(resp.status, 409);
+    assert_eq!(
+        std::str::from_utf8(&resp.body)?,
+        r#"{"error":{"code":"first_run_blocked","message":"first-run setup cannot finish with this database: wipe it and redeploy"}}"#
+    );
+
+    let inv_count: i64 = conn.query_row("SELECT count(*) FROM invitations", [], |r| r.get(0))?;
+    let sec_count: i64 = conn.query_row("SELECT count(*) FROM secrets", [], |r| r.get(0))?;
+    let user_count: i64 = conn.query_row("SELECT count(*) FROM users", [], |r| r.get(0))?;
+    assert_eq!(inv_count, 0);
+    assert_eq!(sec_count, 1);
+    assert_eq!(user_count, 0);
     Ok(())
 }

@@ -1,3 +1,4 @@
+import { createPublicKey, randomBytes } from "node:crypto";
 import type { D1Database, ScheduledController } from "@cloudflare/workers-types";
 import type { Env } from "./types.d.ts";
 import { handle_fetch, handle_scheduled } from "./wasm.ts";
@@ -103,8 +104,48 @@ function extractRequestMeta(request: Request) {
     access_control_request_headers: request.headers.get("access-control-request-headers"),
     authorization: authorization === null ? [] : [authorization],
     cf_ray: request.headers.get("cf-ray"),
+    cf_connecting_ip: request.headers.get("cf-connecting-ip"),
+    cf_ipcountry: request.headers.get("cf-ipcountry"),
     user_agent: request.headers.get("user-agent"),
   };
+}
+
+function toBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) {
+    binary += String.fromCharCode(byte);
+  }
+  return btoa(binary).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+}
+
+const RE_FORMAT = /^\p{Cf}$/u;
+const RE_SPACE_SEPARATOR = /^\p{Zs}$/u;
+const RE_LETTER_OR_DIGIT = /^[\p{L}\p{Nd}]$/u;
+
+function charFlags(ch: string): number {
+  let flags = 0;
+  if (RE_FORMAT.test(ch)) flags |= 1;
+  if (RE_SPACE_SEPARATOR.test(ch)) flags |= 2;
+  if (RE_LETTER_OR_DIGIT.test(ch)) flags |= 4;
+  return flags;
+}
+
+function validateP256Point(x: Uint8Array, y: Uint8Array): void {
+  if (x.length !== 32 || y.length !== 32) {
+    throw new Error("coordinate must be 32 bytes");
+  }
+  const key = createPublicKey({
+    key: {
+      kty: "EC",
+      crv: "P-256",
+      x: toBase64Url(x),
+      y: toBase64Url(y),
+    },
+    format: "jwk",
+  });
+  if (key.asymmetricKeyType !== "ec" || key.asymmetricKeyDetails?.namedCurve !== "prime256v1") {
+    throw new Error("not a P-256 EC public key");
+  }
 }
 
 async function readBodyWithin(request: Request, limit: number): Promise<Uint8Array | null> {
@@ -153,6 +194,10 @@ export default {
       readEnv(env),
       (limit: number) => readBodyWithin(request, limit),
       () => Math.floor(Date.now() / 1000),
+      (len: number) => new Uint8Array(randomBytes(len)),
+      (x: Uint8Array, y: Uint8Array) => validateP256Point(x, y),
+      (s: string) => s.normalize("NFC"),
+      (ch: string) => charFlags(ch),
     );
     try {
       const logEvents = JSON.parse(res.logEventsJson()) as LogEvent[];
