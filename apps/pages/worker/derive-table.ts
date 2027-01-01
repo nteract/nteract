@@ -52,10 +52,7 @@ export function deriveTables(
 ): DerivedResult[] {
   const unavailable = () =>
     definitions.map(() =>
-      problem(
-        "unreadable_input",
-        "The Page host couldn't read this input. Set it again to retry.",
-      ),
+      problem("unreadable_input", "The Page host couldn't read this input. Set it again to retry."),
     );
   if (siftTrapped(sift)) return unavailable();
   let handle: number | undefined;
