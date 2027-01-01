@@ -71,6 +71,20 @@ describe("Figure", () => {
       expect(getByRole("status")).toHaveTextContent("Tokens");
     },
   );
+  it("composes arbitrary child controls when options is omitted", () => {
+    const { container, getByText } = render(
+      <Figure>
+        <FigureControls>
+          <span>Filter A</span>
+          <span>Filter B</span>
+        </FigureControls>
+      </Figure>,
+    );
+    const slot = container.querySelector('[data-slot="figure-controls"]');
+    expect(slot?.tagName).toBe("DIV");
+    expect(getByText("Filter A")).toBeInTheDocument();
+    expect(getByText("Filter B")).toBeInTheDocument();
+  });
 });
 
 it("draws at usable widths, ignores height-only changes and releases old plots", () => {

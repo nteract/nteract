@@ -834,43 +834,42 @@ A newer file ends reads of the old one, so ignore a stale read's error. An uncau
 
 ## Shared channels driving live prose
 
-A view can drive inline \`<Text channel="..." />\` and \`<Stat channel="..." />\` figures in the surrounding Page through \`useChannel("<alias>")\`. Always pass the local alias from \`persistence\`, not the dotted global channel name:
+Drive inline \`<Text channel="..." />\` and \`<Stat channel="..." />\` figures in the surrounding Page from a real interactive chart or figure (avoid standalone control-only iframes). Always pass the local alias from \`persistence\` to \`useChannel("<alias>")\`, not the dotted global channel name:
 
 \`\`\`js
-import { useState } from "react";
 import { createRender, useChannel } from "@nteract/view";
-import { Figure, FigureControls, FigureHeader } from "@/components/ui/figure";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureControls, FigureHeader, FigurePlot } from "@/components/ui/figure";
 
-const DATA = {
-  North: { Q1: { total: 14200, delta: 0.12 }, Q2: { total: 16800, delta: 0.18 } },
-  South: { Q1: { total: 9800, delta: 0.05 }, Q2: { total: 11200, delta: 0.14 } },
-  West: { Q1: { total: 18400, delta: 0.09 }, Q2: { total: 21500, delta: 0.17 } },
-};
-function RegionPicker() {
+const REGIONS = [
+  { region: "North", total: 16800, delta: 0.18 },
+  { region: "South", total: 11200, delta: 0.14 },
+  { region: "West", total: 21500, delta: 0.17 },
+];
+function RegionFigure() {
   const [region, setRegion] = useChannel("region");
   const [, setTotal] = useChannel("total");
   const [, setDelta] = useChannel("delta");
-  const [quarter, setQuarter] = useState("Q2");
-  const active = DATA[region] ? region : "North";
-  const apply = (nextRegion, nextQuarter) => {
-    const row = DATA[nextRegion][nextQuarter];
-    setRegion(nextRegion);
+  const active = REGIONS.find((r) => r.region === region)?.region ?? "North";
+  const choose = (next) => {
+    const row = REGIONS.find((r) => r.region === next);
+    if (!row) return;
+    setRegion(row.region);
     setTotal(row.total);
     setDelta(row.delta);
   };
   return (
     <Figure>
-      <FigureHeader title="Regional summary" meta={active + " · " + quarter} />
-      <FigureControls label="Region" options={Object.keys(DATA)} value={active} onValueChange={(r) => apply(r, quarter)} />
-      <ToggleGroup type="single" size="sm" variant="outline" aria-label="Quarter" value={quarter} onValueChange={(q) => { if (q) { setQuarter(q); apply(active, q); } }}>
-        <ToggleGroupItem value="Q1">Q1</ToggleGroupItem>
-        <ToggleGroupItem value="Q2">Q2</ToggleGroupItem>
-      </ToggleGroup>
+      <FigureHeader title="Regional volume" meta={"Selected: " + active} />
+      <FigureControls label="Region" options={REGIONS.map((r) => r.region)} value={active} onValueChange={choose} />
+      <FigurePlot draw={(width) => Plot.plot({
+        width, height: 150, marginLeft: 56, x: { grid: true, label: "Visits" }, y: { label: null },
+        marks: [Plot.barX(REGIONS, { y: "region", x: "total", fill: (d) => d.region === active ? "var(--figure-accent)" : "var(--figure-muted)", tip: true })],
+      })} />
     </Figure>
   );
 }
-export default { render: createRender(RegionPicker) };
+export default { render: createRender(RegionFigure) };
 \`\`\`
 
 Every key in \`persistence\` must have a matching default in \`state\` on \`set_view\`:
@@ -897,7 +896,7 @@ Then reference them in Page Markdown: \`Active region: <Text channel="filters.re
 
 ## Interactive controls with FigureControls
 
-Pair \`FigureControls\` for the primary single choice with \`ToggleGroup\` and \`Switch\` for secondary filters above \`<FigurePlot>\`:
+Pass \`options\` to \`FigureControls\` for a single underline choice, or pass child controls (\`ToggleGroup\`, \`Switch\`, \`Slider\`) directly inside \`<FigureControls>...</FigureControls>\` to lay out a responsive toolbar above \`<FigurePlot>\`:
 
 \`\`\`js
 import { useState } from "react";
@@ -918,7 +917,7 @@ function Explorer() {
     <Figure>
       <FigureHeader title="Run explorer" meta={shown.length + " runs"} />
       <FigureControls label="Metric" options={[{ value: "score", label: "Score" }, { value: "latency", label: "Latency (ms)" }]} value={metric} onValueChange={setMetric} />
-      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 12 }}>
+      <FigureControls>
         <ToggleGroup type="single" size="sm" variant="outline" aria-label="Tier" value={tier} onValueChange={(v) => v && setTier(v)}>
           <ToggleGroupItem value="all">All</ToggleGroupItem>
           <ToggleGroupItem value="prod">Prod</ToggleGroupItem>
@@ -927,7 +926,7 @@ function Explorer() {
           <Switch id="baseline" checked={showBaseline} onCheckedChange={setShowBaseline} />
           <Label htmlFor="baseline">Include baseline</Label>
         </div>
-      </div>
+      </FigureControls>
       <FigurePlot draw={(width) => Plot.plot({
         width, height: 180, marginLeft: 84, color: { type: "identity" }, x: { grid: true, label: null }, y: { label: null },
         marks: [Plot.barX(shown, { y: "run", x: metric, fill: (d) => (d.baseline ? "var(--figure-muted)" : "var(--figure-accent)"), tip: true })],
