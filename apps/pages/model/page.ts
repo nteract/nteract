@@ -1046,7 +1046,14 @@ function applyOperation(
 ) {
   // Comments are written to the comments document, never the Page.
   if (operation !== "edit_page") throw Error("Unsupported Page operation");
-  if (!Array.isArray(args.operations) || args.operations.length > 100)
+  if (!Array.isArray(args.operations))
+    throw refused(
+      "batch_invalid",
+      typeof args.operations === "string"
+        ? "operations must be a JSON array of operation objects, not a JSON string"
+        : "Provide an array of up to 100 operations",
+    );
+  if (args.operations.length > 100)
     throw refused("batch_invalid", "Provide up to 100 operations");
   if (args.operations.some((op) => !op || typeof op !== "object" || Array.isArray(op)))
     throw refused("batch_invalid", "Each operation is an object with an op");
