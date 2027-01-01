@@ -19,8 +19,11 @@ import { concat } from "./doc-store.ts";
 // Refusals that a resend of the same changes would meet again. Later rounds
 // acknowledge the host's history without advertising the refused heads.
 // A connection's principal and a document's type module are fixed while the
-// socket is open, so `invalid_principal` and `request_rejected` belong here;
-// a reconnect clears the latch.
+// socket is open, so `invalid_principal` and `request_rejected` belong here.
+// `outdated_form` and `merge_conflict` judge merged content, so their verdict
+// is stable only while the host's admission document is unchanged. A concurrent
+// admitted edit can change it; treating both as terminal accepts that.
+// A local write, an explicit `synchronizeTree` or a reconnect clears the latch.
 const TERMINAL_REFUSALS = new Set([
   "actor_claimed",
   "history_capacity",
