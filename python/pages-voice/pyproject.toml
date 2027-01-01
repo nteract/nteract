@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pages-voice"
+version = "0.1.0"
+description = "Live voice-to-Page scribe and interactive voice chat utilities built on pages-harness."
+readme = "README.md"
+license = "BSD-3-Clause"
+license-files = ["LICENSE"]
+requires-python = ">=3.10"
+dependencies = [
+    "pages-harness>=0.1.0",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0",
+]
+
+[project.scripts]
+pages-voice-scribe = "pages_voice.voice_scribe:main"
+pages-voice-chat = "pages_voice.voice_chat:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/pages_voice"]
