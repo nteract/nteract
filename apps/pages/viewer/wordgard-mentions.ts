@@ -11,6 +11,10 @@ import {
   type PageComponent,
 } from "../model/component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "../model/component-nodes.ts";
+import {
+  componentClipboardExtensions,
+  componentShapeClipboardText,
+} from "./component-clipboard.ts";
 import type { MentionShape } from "./component-data.ts";
 import type { PageMentionContext } from "./mention-context.ts";
 
@@ -210,10 +214,17 @@ const mentionWidget: Widget.Type<MentionWidgetValue> = Widget.define({
   },
 });
 
+function mentionClipboardText(param: string, mentions: PageMentionContext | null): string {
+  const component = parseComponentParam(param);
+  if (!component) return "";
+  if (!isMentionComponent(component.name) || componentProblem(component)) return "–";
+  return componentShapeClipboardText(buildMentionShape(component, mentions));
+}
+
 /** Editor config that draws `<User />` and `<Agent />` mention chits in comments. */
 export const wordgardMentionComponents = ({
   mentions = null,
-}: { mentions?: PageMentionContext | null } = {}) =>
+}: { mentions?: PageMentionContext | null } = {}) => [
   Decoration.Tag.shape.derived(
     InlineComponent,
     () => (tag) => {
@@ -223,4 +234,6 @@ export const wordgardMentionComponents = ({
       ]);
     },
     { atom: true },
-  );
+  ),
+  ...componentClipboardExtensions((param) => mentionClipboardText(param, mentions)),
+];
