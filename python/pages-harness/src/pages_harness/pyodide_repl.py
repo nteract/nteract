@@ -1,8 +1,10 @@
-"""Jailed Pyodide (WebAssembly Python) execution backend emitting `OutputManifest[]`.
+"""Pyodide (WebAssembly Python) execution backend emitting `OutputManifest[]`.
 
-Runs a persistent Node + Pyodide 0.29+ worker per session, mounting Page datasets
-read-only into Emscripten MEMFS (`/home/pyodide/data/<source_id>.<ext>`) with zero
-host filesystem or network access. Mirrors `nteract`'s `@nteract/pyodide-runtime`
+Runs a persistent Node + Pyodide 0.29+ worker per session, copying Page datasets
+into Emscripten MEMFS (`/home/pyodide/data/<source_id>.<ext>`). Because the Node
+worker initializes Pyodide with default `jsglobals`, MEMFS alone is not a security
+boundary against untrusted code; run inside an external OS/container sandbox for
+untrusted workloads (or use `MontyRepl`). Mirrors `nteract`'s `@nteract/pyodide-runtime`
 semantics (persistent namespace, trailing-expression `execute_result`, automatic
 inline Matplotlib PNG capture, structured tracebacks) and `MontyRepl`'s exact
 `execute(code) -> OutputManifest[]` envelope so evals can A/B `PyodideRepl`
@@ -32,10 +34,11 @@ PYODIDE_TOOL_SCHEMA: dict[str, Any] = {
     "function": {
         "name": "run_python",
         "description": (
-            "Execute Python 3 in a persistent, jailed Pyodide WebAssembly sandbox with "
+            "Execute Python 3 in a persistent Pyodide WebAssembly worker with "
             "`pandas`, `numpy`, `pyarrow`, `scipy`, `matplotlib`, `csv`, `json`, `statistics`, "
-            "and `math` available (30s timeout, no network, persistent variables across calls). "
-            "All attached Page datasets are mounted under "
+            "and `math` available (30s timeout, persistent variables across calls; requires "
+            "external OS/container isolation for untrusted code). "
+            "All attached Page datasets are copied into MEMFS under "
             "`./data/<source_id>.parquet` (or `.csv`/`.json`). "
             "Helpers `list_sources()`, `source_schema(source_id)`, and `display(...)` "
             "are preloaded. "

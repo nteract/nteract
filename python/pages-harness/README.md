@@ -8,10 +8,10 @@ Execution, verification, and evaluation harness for nteract Pages MCP servers. P
 | --- | --- | --- |
 | **1. Client & Host** | `http_mcp`, `local_mcp` (`_local_mcp_bridge.mjs`), `pages_oauth`, `agent_profiles`, `ephemeral_workerd` (+ `ephemeral_celld` compat), `inline_page`, `thread_presence`, `mcp_sources` | Talking to live or isolated local Pages servers |
 | **2. Verification** | `view_check`, `render_inspect` | Static `/llms/check-view.mjs` + pooled Chromium DOM/SVG geometry & interactive control probes |
-| **3. Execution & Tool Loop** | `monty_repl`, `pyodide_repl` (`_pyodide_worker.mjs`), `full_python_repl` *(trusted-code-only subprocess)*, `repl_output`, `tool_loop` | Sandboxed (`MontyRepl`, `PyodideRepl`) and trusted-code (`FullPythonRepl`) REPLs, bounded previews, validated image attachments, OpenAI tool loop |
+| **3. Execution & Tool Loop** | `monty_repl`, `pyodide_repl` (`_pyodide_worker.mjs`), `full_python_repl`, `repl_output`, `tool_loop` | Python/SQL REPLs (`MontyRepl` capability-restricted interpreter; `PyodideRepl` & `FullPythonRepl` require external OS/container isolation for untrusted code), bounded previews, validated image attachments, OpenAI tool loop |
 | **4. Evals & Datasets** | `table_eval`, `table_tasks`, `table_adapters`, `records`, `sql_datasets` | Reusable eval runners (`pages-table-eval`) and grounded dataset/record bindings |
 
-> **Security note on `FullPythonRepl`:** `FullPythonRepl` runs a temporary `python -I` subprocess with a scrubbed environment and timeout; it does **not** enforce OS filesystem or network isolation. Use `MontyRepl` or `PyodideRepl` for untrusted code.
+> **Security note on REPL backends:** Only `MontyRepl` (`pydantic-monty`) restricts host capabilities inside the interpreter. `PyodideRepl` runs under Node with default `jsglobals` (MEMFS does not isolate the JS host), and `FullPythonRepl` runs a temporary `python -I` subprocess without OS filesystem or network isolation — run both inside an external container/sandbox for untrusted code.
 
 ## Install & Verify
 
