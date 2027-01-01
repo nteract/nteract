@@ -307,7 +307,7 @@ try {
       await b.waitForTimeout(300);
     }
     await expect.poll(() => openSockets(b), { timeout: 10000 }).toBe(0);
-    const text = (await call(a, "read_page", { page_id: pageId })).blocks
+    const text = (await call(a, "read_page", { page_id: pageId, projection: "markdown" })).blocks
       .map((block) => block.markdown)
       .join("\n");
     assert.ok(text.includes("Typed just before hiding."), "the host has the edit");

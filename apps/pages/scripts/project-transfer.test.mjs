@@ -18,6 +18,7 @@ import {
   STATE_VERSION,
   TransferError,
   bodyOperations,
+  readWholePage,
   bodyUnits,
   exportProject,
   fileStore,
@@ -319,7 +320,9 @@ function fakePages(origin, { outlinePage = 100, token = KEY, insertNode = true }
         ...(kind && { kind }),
         markdown,
       }));
-      args = rest;
+      args = { ...rest };
+      if (args.include_content !== false) assert.equal(args.projection, "markdown");
+      delete args.projection;
       if (Object.keys(args).length === 0)
         return {
           ok: true,
@@ -1029,6 +1032,60 @@ test("export does not flag a Page whose outline has only rich nodes", async () =
   assert.equal(bundle.pages.find((page) => page.title === "Alpha").preserved_markdown, false);
 });
 
+for (const code of ["invalid_arguments", "invalid_read_selector"]) {
+  test("export retries older sources after " + code, async () => {
+    const calls = [];
+    const reader = {
+      call: async (name, args) => {
+        calls.push(args);
+        if (args.projection) throw new TransferError("unsupported projection", { code });
+        return {
+          revision: "r1",
+          blocks: [{ markdown: "Keep" }],
+          outline: { entries: [], next_offset: null },
+        };
+      },
+    };
+    const page = await readWholePage(reader, { page_id: "p" }, quick);
+    assert.equal(page.blocks[0].markdown, "Keep");
+    const { projection, ...rest } = calls[0];
+    assert.equal(projection, "markdown");
+    assert.deepEqual(calls.slice(1), [rest]);
+  });
+  test(
+    "oversized legacy export after " + code + " keeps the outline at the same revision",
+    async () => {
+      const reader = {
+        call: async (name, args) => {
+          if (args.projection) throw new TransferError("unsupported projection", { code });
+          if (args.include_content === false) {
+            assert.equal(args.revision, "r1");
+            return {
+              revision: "r1",
+              outline: { entries: [{ node_id: "p1", type: "paragraph" }], next_offset: null },
+            };
+          }
+          if (args.max_bytes)
+            throw new TransferError("too large", { code: "read_budget_exceeded" });
+          assert.deepEqual(args, { page_id: "p" });
+          return { revision: "r1", blocks: [{ markdown: "Keep" }] };
+        },
+      };
+      const page = await readWholePage(reader, { page_id: "p" }, quick);
+      assert.equal(page.blocks[0].markdown, "Keep");
+      assert.equal(page.types[0], "paragraph");
+    },
+  );
+}
+
+test("export refuses a nodes-only reply instead of writing a blank Page", async () => {
+  const reader = { call: async () => ({ revision: "r1", nodes: [{ markdown: "Keep" }] }) };
+  await assert.rejects(
+    readWholePage(reader, { page_id: "p" }, quick),
+    /Expected editable Markdown blocks/,
+  );
+});
+
 test("export reads an oversized Page through the unbounded read", async () => {
   const { source, project_id, alpha } = guideSource();
   source.oversize.add(alpha.page_id);
@@ -1040,7 +1097,12 @@ test("export reads an oversized Page through the unbounded read", async () => {
   assert.equal(entry.markdown, "First section.\n\n$$x$$");
   assert.equal(entry.preserved_markdown, true);
   assert.ok(
-    source.calls.some((call) => call.name === "read_page" && Object.keys(call.args).length === 1),
+    source.calls.some(
+      (call) =>
+        call.name === "read_page" &&
+        call.args.projection === "markdown" &&
+        Object.keys(call.args).length === 2,
+    ),
   );
 });
 

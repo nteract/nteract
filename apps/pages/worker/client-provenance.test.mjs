@@ -101,7 +101,7 @@ test("bounded assertions accept only #4811 name/id/model and copy immutable stri
     });
 });
 
-test("real MCP SDK passes request _meta separately, unchanged tool schemas and arguments", async () => {
+test("real MCP SDK passes request _meta separately, unchanged tool schemas and default read arguments", async () => {
   const before = JSON.stringify(tools);
   const calls = [];
   const invoke = async (...args) => {
@@ -114,7 +114,7 @@ test("real MCP SDK passes request _meta separately, unchanged tool schemas and a
     assert.equal(body.result.isError, undefined, JSON.stringify(body));
     assert.deepEqual(calls.at(-1), [
       "read_page",
-      { page_id: pageId },
+      { page_id: pageId, projection: "annotated" },
       agent ? { agent } : undefined,
     ]);
   }
@@ -229,7 +229,7 @@ test("gateway forwards request context to authenticated owner without public ide
     });
     assert.deepEqual(await requests.at(-1).json(), {
       operation: "read_page",
-      arguments: { page_id: pageId },
+      arguments: { page_id: pageId, projection: "annotated" },
     });
   }
   const response = await worker.fetch(

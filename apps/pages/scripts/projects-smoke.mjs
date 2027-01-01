@@ -171,7 +171,7 @@ try {
     [["project", project.project_id, title]],
   );
   assert.ok(
-    content.blocks.some((block) => block.markdown.includes("Where the launch lives.")),
+    content.nodes.some((block) => block.markdown.includes("Where the launch lives.")),
     "create_project's description opens the content",
   );
   const contentEdit = {
@@ -193,7 +193,7 @@ try {
   const contentReadback = await ok("owner", "read_page", { project_id: project.project_id });
   assert.deepEqual(contentReadback.revision, contentReceipt.revision);
   assert.equal(
-    contentReadback.blocks.filter((block) => block.markdown.includes("Content selector sentinel."))
+    contentReadback.nodes.filter((block) => block.markdown.includes("Content selector sentinel."))
       .length,
     1,
   );
@@ -873,7 +873,7 @@ try {
   // must show, with the editor the list warmed.
   const agentEdits = async (tab, pageId, matchText, replacement) => {
     const read = await ok("owner", "read_page", { page_id: pageId });
-    const block = read.blocks.find((entry) => entry.markdown.includes(matchText));
+    const block = read.nodes.find((entry) => entry.markdown.includes(matchText));
     assert.ok(block, `read_page finds "${matchText}"`);
     await ok("owner", "edit_page", {
       page_id: pageId,
@@ -882,7 +882,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.outline.entries[0].node_id,
+          node_id: block.node_id,
           match_text: matchText,
           replacement,
         },
@@ -1182,7 +1182,7 @@ try {
   // activity window, 60 s, later; checked below).
   {
     const read = await ok("editor", "read_page", { page_id: zeta.page_id });
-    const block = read.blocks.find((entry) => entry.markdown.includes("Outside any Project."));
+    const block = read.nodes.find((entry) => entry.markdown.includes("Outside any Project."));
     assert.ok(block, "read_page finds Zeta's paragraph");
     await ok("editor", "edit_page", {
       page_id: zeta.page_id,
@@ -1191,7 +1191,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.outline.entries[0].node_id,
+          node_id: block.node_id,
           match_text: "Outside any Project.",
           replacement: "Outside any Project. Revisited.",
         },
@@ -1898,7 +1898,7 @@ try {
       operations: [
         {
           op: "replace_match",
-          node_id: read.blocks[0].nodes[0],
+          node_id: read.nodes[0].node_id,
           match_text: matchText,
           replacement,
         },

@@ -77,7 +77,7 @@ test("an insert after a node lands directly after it; receipts chain the next re
     operations: [{ op: "insert_markdown", markdown: "Under the heading.", after_node_id: middle }],
   });
   const under = chained.result.edits[0].nodes[0];
-  const after = await call("read_page", {});
+  const after = await call("read_page", { projection: "markdown" });
   assert.equal(after.blocks.length, 1);
   assert.equal(
     after.blocks[0].markdown,
@@ -225,7 +225,7 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
       { op: "insert_markdown", after_node_id: initial.outline.entries[0].node_id, markdown },
     ],
   });
-  let page = await call("read_page", {});
+  let page = await call("read_page", { projection: "markdown" });
   const table = page.outline.entries.find((entry) => entry.type === "table");
   const rows = await call("read_page", { node_ids: table.rows.map((row) => row.node_id) });
   assert.equal(rows.nodes[0].cells[0], "Metric");
@@ -253,7 +253,7 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
     { color: "red", variant: "light" },
   ]) {
     await format({ add });
-    page = await call("read_page", {});
+    page = await call("read_page", { projection: "markdown" });
     assert.equal(
       page.blocks[0].markdown,
       original.replace(
@@ -263,13 +263,13 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
     );
   }
   await format({ remove: ["color"], add: { highlight: "red" } });
-  page = await call("read_page", {});
+  page = await call("read_page", { projection: "markdown" });
   assert.equal(
     page.blocks[0].markdown,
     original.replace("+12%", '<mark data-color="red">+12%</mark>'),
   );
   await format({ remove: ["highlight"] });
-  page = await call("read_page", {});
+  page = await call("read_page", { projection: "markdown" });
   assert.equal(page.blocks[0].markdown, original);
   for (const [base, expected] of [
     [null, "gray"],
@@ -277,10 +277,10 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
   ]) {
     if (base) {
       await format({ add: { color: base } });
-      page = await call("read_page", {});
+      page = await call("read_page", { projection: "markdown" });
     }
     await format({ add: { variant: "light" } });
-    page = await call("read_page", {});
+    page = await call("read_page", { projection: "markdown" });
     assert.equal(
       page.blocks[0].markdown,
       original.replace(
@@ -289,7 +289,7 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
       ),
     );
     await format({ remove: ["color"] });
-    page = await call("read_page", {});
+    page = await call("read_page", { projection: "markdown" });
   }
   for (const add of [
     { variant: "dark" },
@@ -301,5 +301,5 @@ test("MCP can recolor one cell in an inserted table without changing text or oth
     assert.equal(failure.field, "add");
   }
   await format({ add: { color: "#ffffff" } }, { ok: false });
-  assert.equal((await call("read_page", {})).blocks[0].markdown, original);
+  assert.equal((await call("read_page", { projection: "markdown" })).blocks[0].markdown, original);
 });

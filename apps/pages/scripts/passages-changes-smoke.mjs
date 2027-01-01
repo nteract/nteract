@@ -96,7 +96,7 @@ async function mcp(name, args = {}) {
   if (result.isError) throw Error(`${name}: tool error ${result.data.code ?? "unspecified"}`);
   return result.data;
 }
-const read = () => mcp("read_page", { page_id: pageId, comments: "none" });
+const read = () => mcp("read_page", { page_id: pageId, projection: "markdown", comments: "none" });
 // Comments have their own revision: `commentHeads` is the comment_revision from
 // the previous read, the baseline for comment changes.
 const changes = (heads, comments = "none", commentHeads) =>
