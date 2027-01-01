@@ -72,6 +72,9 @@ from pages_harness.pyodide_repl import (
     PYODIDE_TOOL_SCHEMA,
     PyodideRepl,
     build_pyodide_tool_schema,
+    execution_result_to_outputs,
+    find_pyodide_runtime_dir,
+    validate_execution_result,
 )
 
 # Layer 4: Evals & Grounded Datasets
@@ -195,6 +198,7 @@ __all__ = [
     "ephemeral_celld",
     "ephemeral_workerd",
     "evaluate_render_probe",
+    "execution_result_to_outputs",
     "export_sqlite_to_parquet",
     "extract_json_result",
     "extract_reasoning_tokens",
@@ -203,6 +207,7 @@ __all__ = [
     "fetch_pages_llms_index",
     "find_chromium_executable",
     "find_dist_dir",
+    "find_pyodide_runtime_dir",
     "find_workerd_bin",
     "format_open_page_snapshot",
     "format_repl_output",
@@ -226,5 +231,6 @@ __all__ = [
     "sanitize_activity_message",
     "save_oauth_store",
     "sync_check_view_from_server",
+    "validate_execution_result",
     "verify_sql_answer",
 ]

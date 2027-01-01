@@ -7,6 +7,49 @@ import sentinelBytes from "preview-python:sentinel";
 import stdlib from "pyodide/python_stdlib.zip";
 
 const wasmResponses = new WeakSet<Response>();
+// Emscripten's convertJsFunctionToWasm synthesizes a 0-code-section Wasm stub
+// importing e.f and exporting f. Native workerd blocks `new WebAssembly.Module`
+// directly, so an explicit host UNSAFE_EVAL binding can compile only that stub.
+const TRAMPOLINE_TAIL = [2, 7, 1, 1, 101, 1, 102, 0, 0, 7, 5, 1, 1, 102, 0, 0];
+let trampolineCompiler: ((bytes: Uint8Array) => WebAssembly.Module) | undefined;
+
+export function setWasmTrampolineCompiler(
+  compiler?: (bytes: Uint8Array) => WebAssembly.Module,
+): void {
+  trampolineCompiler = compiler;
+}
+
+function isEmscriptenJsTrampoline(bytes: Uint8Array): boolean {
+  if (bytes.length < 28 || bytes.length > 64) return false;
+  if (
+    bytes[0] !== 0x00 ||
+    bytes[1] !== 0x61 ||
+    bytes[2] !== 0x73 ||
+    bytes[3] !== 0x6d ||
+    bytes[4] !== 0x01 ||
+    bytes[5] !== 0x00 ||
+    bytes[6] !== 0x00 ||
+    bytes[7] !== 0x00 ||
+    bytes[8] !== 0x01
+  ) {
+    return false;
+  }
+  const tailStart = bytes.length - TRAMPOLINE_TAIL.length;
+  // The pinned generator emits exactly one function type. The size bound
+  // makes every length a single byte, with no room for intervening sections.
+  if (bytes[9] !== tailStart - 10 || bytes[10] !== 1 || bytes[11] !== 0x60) return false;
+  const resultCountOffset = 13 + bytes[12];
+  if (resultCountOffset >= tailStart) return false;
+  const results = bytes[resultCountOffset];
+  if (results > 1 || resultCountOffset + 1 + results !== tailStart) return false;
+  for (let i = 13; i < tailStart; i++) {
+    if (i !== resultCountOffset && ![127, 126, 125, 124, 111].includes(bytes[i])) return false;
+  }
+  for (let i = 0; i < TRAMPOLINE_TAIL.length; i++) {
+    if (bytes[tailStart + i] !== TRAMPOLINE_TAIL[i]) return false;
+  }
+  return true;
+}
 
 export function importScripts(): never {
   throw new Error("Dynamic script loading is disabled");
@@ -84,9 +127,22 @@ const instantiateStreamingWasm = async (
   return instantiateWasm(await response.arrayBuffer(), imports);
 };
 
+const Module = function Module(input: BufferSource): WebAssembly.Module {
+  const bytes = ArrayBuffer.isView(input)
+    ? new Uint8Array(input.buffer, input.byteOffset, input.byteLength)
+    : new Uint8Array(input);
+  if (trampolineCompiler && isEmscriptenJsTrampoline(bytes)) {
+    return trampolineCompiler(bytes);
+  }
+  return new globalThis.WebAssembly.Module(input);
+} as unknown as typeof globalThis.WebAssembly.Module;
+Module.prototype = globalThis.WebAssembly.Module.prototype;
+Object.setPrototypeOf(Module, globalThis.WebAssembly.Module);
+
 export const WebAssembly: typeof globalThis.WebAssembly = Object.assign(
   Object.create(globalThis.WebAssembly) as typeof globalThis.WebAssembly,
   {
+    Module,
     compile: compileWasm,
     instantiate: instantiateWasm,
     instantiateStreaming: instantiateStreamingWasm,

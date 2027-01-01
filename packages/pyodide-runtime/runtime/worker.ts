@@ -7,6 +7,7 @@ import source from "./session.py";
 import packageSource from "./packages.py";
 import bootstrap from "nteract:python-bootstrap";
 import { includedPackageInventory } from "./package-inventory.ts";
+import { setWasmTrampolineCompiler } from "./assets.ts";
 
 interface PyProxyLike<T = unknown> extends PromiseLike<T> {
   toJs(): T;
@@ -16,6 +17,9 @@ interface PyProxyLike<T = unknown> extends PromiseLike<T> {
 interface PyodideWorkerEnv {
   PACKAGES: {
     fetch(input: RequestInfo | URL, init?: RequestInit): Promise<Response>;
+  };
+  UNSAFE_EVAL?: {
+    newWasmModule(bytes: Uint8Array): WebAssembly.Module;
   };
 }
 
@@ -50,9 +54,14 @@ interface PyodideSessionGlobals {
 // concurrent admission rather than mixing Python globals/output attribution.
 let ready: Promise<PyodideSessionGlobals> | undefined;
 let busy = false;
-const instanceId = crypto.randomUUID();
+let instanceId: string | undefined;
 
 async function initialize(env: PyodideWorkerEnv): Promise<PyodideSessionGlobals> {
+  instanceId ??= crypto.randomUUID();
+  if (env.UNSAFE_EVAL) {
+    const unsafeEval = env.UNSAFE_EVAL;
+    setWasmTrampolineCompiler((bytes) => unsafeEval.newWasmModule(bytes));
+  }
   const python = (await loadPyodide({
     indexURL: "https://python-runtime.invalid/",
     lockFileContents: lockFileContents as unknown as NonNullable<
