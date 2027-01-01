@@ -142,10 +142,26 @@ def test_pyodide_repl_backend_argument_validation() -> None:
 
 
 def _has_workerd_pyodide() -> bool:
-    return (
-        find_workerd_bin() is not None
-        and find_pyodide_runtime_dir(require_workerd_bundle=True) is not None
-    )
+    try:
+        find_workerd_bin()
+    except FileNotFoundError:
+        return False
+    return find_pyodide_runtime_dir(require_workerd_bundle=True) is not None
+
+
+def test_optional_workerd_discovery(monkeypatch):
+    def unavailable():
+        raise FileNotFoundError("missing workerd")
+
+    monkeypatch.setattr("pages_harness.pyodide_repl.find_workerd_bin", unavailable)
+    monkeypatch.delenv("WORKERD_BIN", raising=False)
+    assert PyodideRepl({})._resolve_backend()[0] == "node"
+    with pytest.raises(RuntimeError, match="workerd was not found"):
+        PyodideRepl({}, backend="workerd")._resolve_backend()
+    monkeypatch.setenv("WORKERD_BIN", "/missing/workerd")
+    assert PyodideRepl({}, backend="node")._resolve_backend()[0] == "node"
+    with pytest.raises(FileNotFoundError):
+        PyodideRepl({})._resolve_backend()
 
 
 def _has_node_pyodide_runtime() -> bool:
@@ -245,3 +261,79 @@ def test_pyodide_repl_node_backend_uses_shared_ipython_session_with_host_rpc() -
         assert rec["adder_calls"] == 1
         assert calls == [(20, 22)]
         assert extract_json_result(rec) == {"total": 42, "has_in": True}
+
+
+@pytest.mark.parametrize("backend", ["workerd", "node"])
+def test_rejected_guest_output_is_a_tool_error(monkeypatch, backend):
+    repl = PyodideRepl({}, backend=backend)
+    repl.active_backend = backend
+    monkeypatch.setattr(repl, "_ensure_started", lambda: None)
+
+    def invalid(_source, *, execution_id, cell_id, timeout_s):
+        return {
+            "execution_id": execution_id,
+            "cell_id": cell_id,
+            "execution_count": 1,
+            "success": True,
+            "source_hash": _source_hash("code"),
+            "outputs": [
+                {"output_type": "update_display_data", "data": {}, "transient": {"display_id": ""}}
+            ],
+        }
+
+    monkeypatch.setattr(repl, "_workerd_post_execute", invalid)
+    monkeypatch.setattr(
+        repl,
+        "_send_node_request",
+        lambda msg, timeout_s: {
+            "ok": True,
+            "engine": "ipython",
+            "result": invalid(
+                msg["code"],
+                execution_id=msg["execution_id"],
+                cell_id=msg["cell_id"],
+                timeout_s=timeout_s,
+            ),
+        },
+    )
+    result = repl.execute("code")
+    assert result["status"] == "error"
+    assert result["outputs"][0]["evalue"] == "Display update needs a display ID"
+
+
+def test_failed_setup_discards_partial_session(monkeypatch):
+    repl = PyodideRepl({}, backend="workerd")
+    monkeypatch.setattr(repl, "_resolve_backend", lambda: ("workerd", Path("bin"), Path("runtime")))
+
+    def start(*args):
+        repl._workerd_port = 12345
+        raise OSError("mount failed")
+
+    monkeypatch.setattr(repl, "_start_workerd", start)
+    with pytest.raises(OSError, match="mount failed"):
+        repl.execute("1")
+    assert repl._workerd_port is None
+
+
+def test_original_execution_envelope_and_source_names(monkeypatch, tmp_path):
+    from pages_harness.monty_repl import SourceBinding
+    from pages_harness.pyodide_repl import _source_extension
+
+    source = SourceBinding("daily", tmp_path / "daily", "text/csv")
+    assert _source_extension(source) == ".csv"
+    assert _source_extension(SourceBinding("daily", tmp_path / "data.CSV", "text/csv")) == ".csv"
+    history = [{"execution_count": 1}]
+    repl = PyodideRepl(sources={"daily": source}, page_id="p", history=history, boot_timeout_s=20)
+    assert repl.startup_timeout_s == 20
+    assert repl.sources == repl.bindings == {"daily": source}
+    monkeypatch.setattr(repl, "_ensure_started", lambda: None)
+    monkeypatch.setattr(
+        repl, "_send_node_request", lambda *args, **kwargs: {"ok": False, "error": "rejected"}
+    )
+    record = repl.execute("42", inputs={"foo": 1})
+    assert record["execution_count"] == 2 and history[-1] is record
+    assert record["code"] == "42" and record["inputs"] == {"foo": 1}
+    assert record["source"] == {"page_id": "p"} and record["created_at"]
+    ext = MontyExtension(name="collision", functions={"source_schema": lambda: 1}, doc="")
+    with pytest.raises(ValueError, match="source_schema"):
+        PyodideRepl({}, extensions=[ext])

@@ -373,6 +373,43 @@ def _decode_validated_image(
     return mime, clean, len(decoded)
 
 
+def _visible_outputs(record: Mapping[str, Any]) -> list[tuple[int, Mapping[str, Any]]]:
+    """Replay display events for this tool turn, keeping original indices for attachment tags."""
+    visible: list[tuple[int, Mapping[str, Any]]] = []
+    positions: dict[str, list[int]] = {}
+    pending_clear = False
+    for idx, out in enumerate(record.get("outputs") or []):
+        if not isinstance(out, Mapping):
+            continue
+        kind = out.get("output_type")
+        if kind == "clear_output" and out.get("wait"):
+            pending_clear = True
+            continue
+        if pending_clear or kind == "clear_output":
+            visible.clear()
+            positions.clear()
+            pending_clear = False
+            if kind == "clear_output":
+                continue
+        transient = out.get("transient")
+        display_id = transient.get("display_id") if isinstance(transient, Mapping) else None
+        if kind == "update_display_data":
+            # A display from an earlier cell has no slot in this turn. Show its new value once.
+            out = {**out, "output_type": "display_data"}
+            if isinstance(display_id, str) and display_id in positions:
+                for pos in positions[display_id]:
+                    visible[pos] = (idx, out)
+                continue
+        if (
+            isinstance(display_id, str)
+            and display_id
+            and kind in ("display_data", "execute_result", "update_display_data")
+        ):
+            positions.setdefault(display_id, []).append(len(visible))
+        visible.append((idx, out))
+    return visible
+
+
 def _extract_repl_images_indexed(
     record: Mapping[str, Any],
     *,
@@ -384,9 +421,7 @@ def _extract_repl_images_indexed(
     images: list[dict[str, Any]] = []
     attached: set[tuple[int, str]] = set()
     total_bytes = 0
-    for idx, out in enumerate(record.get("outputs") or []):
-        if not isinstance(out, Mapping):
-            continue
+    for idx, out in _visible_outputs(record):
         if out.get("output_type") not in ("display_data", "execute_result"):
             continue
         data = out.get("data")
@@ -451,9 +486,11 @@ def _strip_inline_images_for_json(
     for idx, out in enumerate(outputs):
         if not isinstance(out, Mapping):
             continue
-        if out.get("output_type") in ("display_data", "execute_result") and isinstance(
-            out.get("data"), Mapping
-        ):
+        if out.get("output_type") in (
+            "display_data",
+            "update_display_data",
+            "execute_result",
+        ) and isinstance(out.get("data"), Mapping):
             data = out["data"]
             if any(
                 isinstance(data.get(m), Mapping) and isinstance(data[m].get("inline"), str)
@@ -485,9 +522,7 @@ def format_repl_output(record: Mapping[str, Any], *, max_chars: int = DEFAULT_RE
     sections: list[tuple[str, str | _Table]] = []
     png_images = 0
     other_images = 0
-    for out in record.get("outputs") or []:
-        if not isinstance(out, Mapping):
-            continue
+    for _, out in _visible_outputs(record):
         kind = out.get("output_type")
         if kind == "stream":
             text_obj = out.get("text")

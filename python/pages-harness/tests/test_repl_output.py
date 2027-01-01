@@ -721,3 +721,54 @@ def test_png_inflate_budget_is_per_image_across_idat_chunks(monkeypatch):
         f"data:image/png;base64,{v}" for v in (exact, small)
     ]
     assert record == before
+
+
+def test_preview_replays_ipython_display_events_and_keeps_raw_indices():
+    from pages_harness.repl_output import (
+        _extract_repl_images_indexed,
+        _strip_inline_images_for_json,
+    )
+
+    def event(kind, text, image=None):
+        data = {"text/plain": {"inline": text}}
+        if image:
+            data["image/png"] = {"inline": image}
+        return {"output_type": kind, "data": data, "transient": {"display_id": "chart"}}
+
+    outputs = [
+        event("display_data", "obsolete", ONE_BY_ONE_PNG_B64),
+        {"output_type": "clear_output", "wait": False},
+        event("display_data", "draft"),
+        event("update_display_data", "final", ONE_BY_ONE_PNG_B64),
+        {"output_type": "clear_output", "wait": True},
+    ]
+    record = {"outputs": outputs}
+    before = copy.deepcopy(record)
+    text = format_repl_output(record)
+    assert "final" in text and "draft" not in text and "obsolete" not in text
+    images, keys = _extract_repl_images_indexed(record)
+    assert len(images) == 1 and keys == {(3, "image/png")}
+    stripped = _strip_inline_images_for_json(outputs, keys)
+    assert ONE_BY_ONE_PNG_B64 not in json.dumps(stripped)
+    assert stripped[3]["data"]["image/png"]["inline"] == "[image attached]"
+    assert stripped[0]["data"]["image/png"]["inline"] == "[image omitted]"
+    assert record == before
+    outputs.append(event("display_data", "next"))
+    assert "final" not in format_repl_output(record)
+    assert "next" in format_repl_output(record)
+    assert extract_repl_images(record) == []
+
+
+def test_preview_handles_display_updates_across_cells_and_multiple_targets():
+    def event(kind, text):
+        return {
+            "output_type": kind,
+            "data": {"text/plain": {"inline": text}},
+            "transient": {"display_id": "same"},
+        }
+
+    initial = event("display_data", "draft")
+    updated = event("update_display_data", "final")
+    assert "final" in format_repl_output({"outputs": [updated]})
+    preview = format_repl_output({"outputs": [initial, initial, updated]})
+    assert preview.count("final") == 2 and "draft" not in preview

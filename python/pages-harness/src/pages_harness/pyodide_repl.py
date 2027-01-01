@@ -39,6 +39,7 @@ import urllib.error
 import urllib.request
 import uuid
 from collections.abc import Callable, Mapping, Sequence
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -50,7 +51,7 @@ _MAX_STDOUT_CHARS = 32_768
 _MAX_VALIDATED_OUTPUTS = 1001
 _MAX_MIME_ENTRIES = 64
 _MAX_MIME_LEN = 256
-_MIME_RE = re.compile(r"^[\w.+-]+/[\w.+-]+$")
+_MIME_RE = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)
 _TRACEBACK_MIME = "application/vnd.nteract.traceback+json"
 _WIDGET_VIEW_MIME = "application/vnd.jupyter.widget-view+json"
 _WORKERD_MOUNT_CHUNK_BYTES = 1024 * 1024
@@ -154,7 +155,7 @@ def _validate_mime_bundle(value: Any) -> dict[str, Any]:
         raise ValueError("Invalid Python MIME bundle")
     reconstructed: dict[str, Any] = {}
     for mime, payload in value.items():
-        if not isinstance(mime, str) or len(mime) > _MAX_MIME_LEN or not _MIME_RE.match(mime):
+        if not isinstance(mime, str) or len(mime) > _MAX_MIME_LEN or not _MIME_RE.fullmatch(mime):
             raise ValueError("Invalid output MIME type")
         if (
             mime.startswith("application/vnd.nteract.") and mime != _TRACEBACK_MIME
@@ -190,7 +191,11 @@ def validate_execution_result(
     if not isinstance(success, bool):
         raise ValueError("Invalid Python execution result: success must be bool")
     exec_count = value.get("execution_count")
-    if isinstance(exec_count, bool) or not isinstance(exec_count, int) or exec_count < 1:
+    if (
+        isinstance(exec_count, bool)
+        or not isinstance(exec_count, int)
+        or not 1 <= exec_count <= 2**53 - 1
+    ):
         raise ValueError("Invalid Python execution result: invalid execution_count")
     raw_outputs = value.get("outputs")
     if not isinstance(raw_outputs, list) or len(raw_outputs) > _MAX_VALIDATED_OUTPUTS:
@@ -254,7 +259,7 @@ def validate_execution_result(
                 if not isinstance(display_id, str):
                     raise ValueError("Invalid display_id")
                 rec["transient"] = {"display_id": display_id}
-            if otype == "update_display_data" and "transient" not in rec:
+            if otype == "update_display_data" and not rec.get("transient", {}).get("display_id"):
                 raise ValueError("Display update needs a display ID")
             outputs.append(rec)
         else:
@@ -524,12 +529,21 @@ _pages_py_ver
 """
 
 
+def _source_extension(binding: SourceBinding) -> str:
+    suffix = Path(binding.path).suffix.lower()
+    if suffix:
+        return suffix
+    if "parquet" in binding.media_type:
+        return ".parquet"
+    return ".csv" if "csv" in binding.media_type else ".json"
+
+
 class PyodideRepl:
     """Persistent IPython/Pyodide REPL aligned with ``@nteract/pyodide-runtime``.
 
     Parameters
     ----------
-    bindings:
+    sources (or bindings):
         Mapping of ``source_id`` -> :class:`SourceBinding`. Each bound file is
         copied into the Pyodide MEMFS at ``/home/pyodide/data/<source_id>.<ext>``
         before the first execution.
@@ -566,18 +580,21 @@ class PyodideRepl:
 
     def __init__(
         self,
-        bindings: Mapping[str, SourceBinding],
-        *,
+        sources: Mapping[str, SourceBinding] | None = None,
         page_id: str = "local",
-        preload: Sequence[str] = ("numpy", "pandas", "pyarrow"),
+        extensions: Sequence[MontyExtension] = (),
         timeout_s: float = 30.0,
+        boot_timeout_s: float = 90.0,
+        preload: Sequence[str] = ("numpy", "pandas", "pyarrow"),
         cache_dir: str | Path | None = None,
+        history: list[dict[str, Any]] | None = None,
+        *,
+        bindings: Mapping[str, SourceBinding] | None = None,
         node_bin: str | None = None,
         workerd_bin: str | Path | None = None,
         pyodide_runtime_dir: str | Path | None = None,
         backend: BackendKind = "auto",
-        extensions: Sequence[MontyExtension] = (),
-        startup_timeout_s: float = 60.0,
+        startup_timeout_s: float | None = None,
     ) -> None:
         if backend not in ("auto", "workerd", "node"):
             raise ValueError(f"Unknown PyodideRepl backend {backend!r}")
@@ -586,11 +603,19 @@ class PyodideRepl:
                 "workerd backend does not support synchronous MontyExtension host RPC; "
                 "use backend='node' or omit extensions."
             )
-        self.bindings: dict[str, SourceBinding] = dict(bindings)
+        if (sources is None) == (bindings is None):
+            raise TypeError("Provide exactly one of sources or bindings")
+        self.sources = dict(sources if sources is not None else bindings or {})
+        self.bindings = self.sources
+        self.history = history if history is not None else []
+        self.extensions = tuple(extensions)
         self.page_id = page_id
         self.preload = tuple(preload)
         self.timeout_s = float(timeout_s)
-        self.startup_timeout_s = float(startup_timeout_s)
+        self.boot_timeout_s = float(
+            boot_timeout_s if startup_timeout_s is None else startup_timeout_s
+        )
+        self.startup_timeout_s = self.boot_timeout_s
         self.cache_dir = str(Path(cache_dir).expanduser()) if cache_dir is not None else None
         self.node_bin = node_bin or shutil.which("node") or "node"
         self._explicit_workerd_bin = Path(workerd_bin).expanduser() if workerd_bin else None
@@ -600,7 +625,7 @@ class PyodideRepl:
         self.requested_backend: BackendKind = backend
         self.active_backend: Literal["workerd", "node"] = "node"
         self.active_engine: str = "unknown"
-        self._extensions: tuple[MontyExtension, ...] = tuple(extensions)
+        self._extensions = self.extensions
         self._host_functions: dict[str, Callable[..., Any]] = {}
         self._fn_counter_key: dict[str, str] = {}
         self._counter_keys: tuple[str, ...] = tuple(
@@ -609,12 +634,12 @@ class PyodideRepl:
         self._active_counters: dict[str, int] = {}
         for ext in self._extensions:
             for name, fn in ext.functions.items():
-                if name in self._host_functions:
+                if name in ("list_sources", "source_schema") or name in self._host_functions:
                     raise ValueError(f"Duplicate extension function name: {name!r}")
                 self._host_functions[name] = fn
                 if ext.counter_key:
                     self._fn_counter_key[name] = ext.counter_key
-        self._exec_count = 0
+        self._exec_count = len(self.history)
         self._proc: subprocess.Popen[str] | None = None
         self._workerd_dir: tempfile.TemporaryDirectory[str] | None = None
         self._workerd_port: int | None = None
@@ -640,42 +665,34 @@ class PyodideRepl:
         self._kill_worker()
 
     def _resolve_backend(self) -> tuple[Literal["workerd", "node"], Path | None, Path | None]:
-        found_workerd = (
-            str(self._explicit_workerd_bin)
-            if self._explicit_workerd_bin is not None
-            else find_workerd_bin()
-        )
-        workerd_path = Path(found_workerd) if found_workerd else None
-        if workerd_path is not None and not workerd_path.is_file():
-            workerd_path = None
-        workerd_runtime = find_pyodide_runtime_dir(
-            self._explicit_runtime_dir, require_workerd_bundle=True
-        )
-        node_runtime = find_pyodide_runtime_dir(
-            self._explicit_runtime_dir, require_workerd_bundle=False
-        )
+        def node_backend() -> tuple[Literal["node"], None, Path | None]:
+            return "node", None, find_pyodide_runtime_dir(self._explicit_runtime_dir)
 
+        if self.requested_backend == "node" or self._host_functions:
+            return node_backend()
+
+        workerd_path = self._explicit_workerd_bin
+        if workerd_path is None:
+            try:
+                workerd_path = Path(find_workerd_bin())
+            except FileNotFoundError:
+                if os.environ.get("WORKERD_BIN", "").strip():
+                    raise  # An invalid explicit pin must not silently select Node.
+                if self.requested_backend == "auto":
+                    return node_backend()
+                raise RuntimeError("workerd backend requested but workerd was not found") from None
+        if not workerd_path.is_file():
+            raise FileNotFoundError(f"Missing workerd binary: {workerd_path}")
+        runtime = find_pyodide_runtime_dir(self._explicit_runtime_dir, require_workerd_bundle=True)
+        if runtime is not None:
+            return "workerd", workerd_path, runtime
         if self.requested_backend == "workerd":
-            if workerd_path is None:
-                raise RuntimeError(
-                    "workerd backend requested but `workerd` binary was not found; "
-                    "install workerd or set WORKERD_BIN."
-                )
-            if workerd_runtime is None:
-                raise RuntimeError(
-                    "workerd backend requested but built packages/pyodide-runtime/dist/session.js "
-                    "was not found; run `pnpm --filter @nteract/pyodide-runtime build` or set "
-                    "PYODIDE_RUNTIME_DIR."
-                )
-            return "workerd", workerd_path, workerd_runtime
-
-        if self.requested_backend == "node":
-            return "node", None, node_runtime
-
-        # backend == "auto"
-        if not self._host_functions and workerd_path is not None and workerd_runtime is not None:
-            return "workerd", workerd_path, workerd_runtime
-        return "node", None, node_runtime
+            raise RuntimeError(
+                "workerd backend requested but built packages/pyodide-runtime/dist/session.js "
+                "was not found; run `pnpm --filter @nteract/pyodide-runtime build` or set "
+                "PYODIDE_RUNTIME_DIR."
+            )
+        return node_backend()
 
     def _drain_stderr(self, proc: subprocess.Popen[str], sink: list[str]) -> None:
         assert proc.stderr is not None
@@ -879,17 +896,17 @@ const pyodideWorker :Workerd.Worker = (
         if lock_path.is_file():
             try:
                 lock_data = json.loads(lock_path.read_text("utf-8"))
-                self._pyodide_version = str(lock_data.get("pyodide", {}).get("version") or "0.29.4")
+                self._pyodide_version = str(lock_data.get("pyodide") or "unknown")
             except Exception:
-                self._pyodide_version = "0.29.4"
+                self._pyodide_version = "unknown"
         else:
-            self._pyodide_version = "0.29.4"
+            self._pyodide_version = "unknown"
 
         # Mount SourceBinding files into /home/pyodide/data inside MEMFS.
         source_meta: dict[str, dict[str, str]] = {}
         mount_idx = 0
         for sid, b in self.bindings.items():
-            ext = Path(b.path).suffix or ".parquet"
+            ext = _source_extension(b)
             guest_path = f"/home/pyodide/data/{sid}{ext}"
             raw = Path(b.path).read_bytes()
             mode = "wb"
@@ -989,7 +1006,7 @@ const pyodideWorker :Workerd.Worker = (
             {
                 "source_id": sid,
                 "path": str(b.path),
-                "ext": Path(b.path).suffix or ".parquet",
+                "ext": _source_extension(b),
                 "media_type": b.media_type,
             }
             for sid, b in self.bindings.items()
@@ -1003,7 +1020,7 @@ const pyodideWorker :Workerd.Worker = (
         }
         if runtime_dir is not None:
             init_msg["pyodide_runtime_dir"] = str(runtime_dir)
-        resp = self._send_node_request(init_msg, timeout_s=max(self.startup_timeout_s, 120.0))
+        resp = self._send_node_request(init_msg, timeout_s=self.startup_timeout_s)
         if not resp.get("ok"):
             err = resp.get("error") or "\n".join(self._stderr_lines[-20:])
             self._kill_worker()
@@ -1017,11 +1034,16 @@ const pyodideWorker :Workerd.Worker = (
             return
         self._kill_worker()
         backend, workerd_bin, runtime_dir = self._resolve_backend()
-        if backend == "workerd":
-            assert workerd_bin is not None and runtime_dir is not None
-            self._start_workerd(workerd_bin, runtime_dir)
-        else:
-            self._start_node(runtime_dir)
+        try:
+            if backend == "workerd":
+                assert workerd_bin is not None and runtime_dir is not None
+                self._start_workerd(workerd_bin, runtime_dir)
+            else:
+                self._start_node(runtime_dir)
+        except BaseException:
+            # A failed mount or handshake must never leave a half-initialized session.
+            self._kill_worker()
+            raise
 
     def _send_node_request(self, payload: dict[str, Any], *, timeout_s: float) -> dict[str, Any]:
         proc = self._proc
@@ -1139,15 +1161,25 @@ const pyodideWorker :Workerd.Worker = (
             "code_sha256": code_sha256,
         }
 
-    def execute(self, code: str) -> dict[str, Any]:
-        """Run ``code`` inside the persistent IPython/Pyodide session."""
+    def execute(self, code: str, *, inputs: dict[str, Any] | None = None) -> dict[str, Any]:
+        """Keep the Pages execution envelope and history across both backends."""
+        record = self._execute(code)
+        record.update(
+            source={"page_id": self.page_id},
+            code=code,
+            inputs=inputs or {},
+            created_at=datetime.now(timezone.utc).isoformat(),
+        )
+        self.history.append(record)
+        return record
+
+    def _execute(self, code: str) -> dict[str, Any]:
         self._ensure_started()
         self._exec_count += 1
         exec_count = self._exec_count
         execution_id = f"exec_{uuid.uuid4().hex[:12]}"
         cell_id = f"cell_{exec_count}"
         code_sha256 = hashlib.sha256(code.encode("utf-8")).hexdigest()
-        source_hash = f"sha256:{code_sha256}"
         t0 = time.monotonic()
 
         self._active_counters = {k: 0 for k in self._counter_keys}
@@ -1184,22 +1216,9 @@ const pyodideWorker :Workerd.Worker = (
                     execution_id, exec_count, code_sha256, t0, type(exc).__name__, str(exc)
                 )
 
-            duration_ms = int((time.monotonic() - t0) * 1000)
-            validated = validate_execution_result(
-                raw_resp, execution_id, cell_id=cell_id, source_hash=source_hash
+            return self._ipython_record(
+                raw_resp, execution_id, cell_id, exec_count, code_sha256, t0
             )
-            outputs = execution_result_to_outputs(validated, execution_count=exec_count)
-            return {
-                "execution_id": execution_id,
-                "page_id": self.page_id,
-                "execution_count": exec_count,
-                "status": "done" if validated["success"] else "error",
-                "outputs": outputs,
-                "runtime": self._runtime_metadata(),
-                "source_revisions": {sid: b.source_revision for sid, b in self.bindings.items()},
-                "duration_ms": duration_ms,
-                "code_sha256": code_sha256,
-            }
 
         # Node backend
         try:
@@ -1229,24 +1248,9 @@ const pyodideWorker :Workerd.Worker = (
             )
 
         if resp.get("engine") == "ipython":
-            validated = validate_execution_result(
-                resp["result"], execution_id, cell_id=cell_id, source_hash=source_hash
+            return self._ipython_record(
+                resp.get("result"), execution_id, cell_id, exec_count, code_sha256, t0
             )
-            outputs = execution_result_to_outputs(validated, execution_count=exec_count)
-            rec: dict[str, Any] = {
-                "execution_id": execution_id,
-                "page_id": self.page_id,
-                "execution_count": exec_count,
-                "status": "done" if validated["success"] else "error",
-                "outputs": outputs,
-                "runtime": self._runtime_metadata(),
-                "source_revisions": {sid: b.source_revision for sid, b in self.bindings.items()},
-                "duration_ms": duration_ms,
-                "code_sha256": code_sha256,
-            }
-            for ckey in self._counter_keys:
-                rec[ckey] = self._active_counters.get(ckey, 0)
-            return rec
 
         legacy_rec = self._build_record_from_legacy(
             execution_id=execution_id,
@@ -1258,6 +1262,40 @@ const pyodideWorker :Workerd.Worker = (
         for ckey in self._counter_keys:
             legacy_rec[ckey] = self._active_counters.get(ckey, 0)
         return legacy_rec
+
+    def _ipython_record(
+        self,
+        raw: Any,
+        execution_id: str,
+        cell_id: str,
+        exec_count: int,
+        code_sha256: str,
+        t0: float,
+    ) -> dict[str, Any]:
+        try:
+            validated = validate_execution_result(
+                raw, execution_id, cell_id=cell_id, source_hash=f"sha256:{code_sha256}"
+            )
+            outputs = execution_result_to_outputs(validated, execution_count=exec_count)
+        except ValueError as exc:
+            return self._error_record(
+                execution_id, exec_count, code_sha256, t0, "RuntimeError", str(exc)
+            )
+        duration_ms = int((time.monotonic() - t0) * 1000)
+        rec: dict[str, Any] = {
+            "execution_id": execution_id,
+            "page_id": self.page_id,
+            "execution_count": exec_count,
+            "status": "done" if validated["success"] else "error",
+            "outputs": outputs,
+            "runtime": self._runtime_metadata(),
+            "source_revisions": {sid: b.source_revision for sid, b in self.bindings.items()},
+            "duration_ms": duration_ms,
+            "code_sha256": code_sha256,
+        }
+        for ckey in self._counter_keys:
+            rec[ckey] = self._active_counters.get(ckey, 0)
+        return rec
 
     def _timeout_record(
         self,

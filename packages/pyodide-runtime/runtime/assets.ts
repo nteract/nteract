@@ -35,6 +35,16 @@ function isEmscriptenJsTrampoline(bytes: Uint8Array): boolean {
     return false;
   }
   const tailStart = bytes.length - TRAMPOLINE_TAIL.length;
+  // The pinned generator emits exactly one function type. The size bound
+  // makes every length a single byte, with no room for intervening sections.
+  if (bytes[9] !== tailStart - 10 || bytes[10] !== 1 || bytes[11] !== 0x60) return false;
+  const resultCountOffset = 13 + bytes[12];
+  if (resultCountOffset >= tailStart) return false;
+  const results = bytes[resultCountOffset];
+  if (results > 1 || resultCountOffset + 1 + results !== tailStart) return false;
+  for (let i = 13; i < tailStart; i++) {
+    if (i !== resultCountOffset && ![127, 126, 125, 124, 111].includes(bytes[i])) return false;
+  }
   for (let i = 0; i < TRAMPOLINE_TAIL.length; i++) {
     if (bytes[tailStart + i] !== TRAMPOLINE_TAIL[i]) return false;
   }
