@@ -213,16 +213,22 @@ export function nativeNodes(
   const baseline = headings ? null : historicalText(doc, block);
   const objectId = baseline?.objectId ?? A.getObjectId(block, "richText");
   const spans = baseline?.spans ?? A.spans(doc, path);
-  const tree = nativeReadSpans(spans, doc.page_id);
   let addresses;
-  let ids;
+  let cursorAt;
   try {
     addresses = blockAddresses(spans);
-    const cursorAt = baseline ? markerCursors(doc, baseline, addresses, scan) : undefined;
-    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses, cursorAt));
+    cursorAt = baseline ? markerCursors(doc, baseline, addresses, scan) : undefined;
   } catch (error) {
     // Let the projection request a fresh baseline, even for unchanged text.
     if (error instanceof CursorScanLimit) throw error;
+    return null;
+  }
+  // An over-budget baseline never needs a second, readable tree.
+  const tree = nativeReadSpans(spans, doc.page_id);
+  let ids;
+  try {
+    ids = nodeIds(doc, blockId, tree, addressedNodeIds(doc, path, addresses, cursorAt));
+  } catch {
     return null;
   }
   const entries: NativeNodeEntry[] = tree.nodes.map((node, i) => ({
@@ -754,7 +760,13 @@ export function projectReadChanges(
           ? attribution(doc, resolvedHistory.changes, writerOf)
           : null;
       changes = contentChanges(before, doc, written?.writtenBy);
-    } catch {
+    } catch (error) {
+      if (error instanceof CursorScanLimit)
+        fail(
+          409,
+          "resync_required",
+          "This comparison exceeds the historical scan limit. No delta was returned. Do not retry the same since_revision. Call read_page with include_content: false, then use the outline’s revision and node_ids to read the content you track. Save the new baseline only after reconciling it.",
+        );
       fail(
         409,
         "resync_required",

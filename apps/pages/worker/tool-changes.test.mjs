@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, applyPageOperation } from "../model/page.ts";
+import { richFromSource } from "../model/richtext-test-support.mjs";
 import { readChangesTool } from "./tool-changes.ts";
 import { nodeAddresses } from "../model/addresses.ts";
 import { revisionTable } from "./revisions-fixture.mjs";
@@ -135,6 +136,30 @@ test("invalid/unknown history and unknown options never masquerade as an empty c
   assert.equal(unknown.body.code, "resync_required");
   assert.equal(unknown.body.changes, undefined);
   assert.match(unknown.body.revision, /^r\d+$/);
+});
+
+test("scan refusals tell the agent how to reread before advancing its baseline", async (t) => {
+  const revisions = revisionTable();
+  const doc = A.change(A.from(createPageData({ pageId: "large" })), (draft) => {
+    draft.blocks.one = {
+      position: new A.RawString("a0"),
+      markdown: Array.from({ length: 100 }, () => "x".repeat(1400)).join("\n\n"),
+    };
+    richFromSource(draft, "one");
+  });
+  const base = await revisions.handle("page", A.getHeads(doc));
+  const live = A.change(doc, (draft) => {
+    draft.title = "Updated";
+  });
+  t.after(() => A.free(live));
+  const { status, body } = await readChangesTool(live, { since_revision: base }, { revisions });
+  assert.equal(status, 409);
+  assert.equal(body.code, "resync_required");
+  assert.match(body.error, /historical scan limit/);
+  assert.match(body.error, /read_page with include_content: false/);
+  assert.match(body.error, /node_ids/);
+  assert.equal(body.changes, undefined);
+  assert.deepEqual(await revisions.heads("page", body.revision), A.getHeads(live));
 });
 
 test("the complete change envelope is bounded including revisions and URL reserve", async (t) => {

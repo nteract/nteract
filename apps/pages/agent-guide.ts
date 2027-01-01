@@ -1585,9 +1585,11 @@ current Markdown, typed fields; deleted nodes carry only \`node_id\` and
   each content change carries \`written_by\` indexes (\`title_written_by\` for
   title). Over 10,000 edits omits writers (\`attribution: "unavailable"\`,
   \`attribution_reason: "too_many_changes"\`).
-- Only advance your saved \`revision\` after a complete response. Unknown
-  revision → \`resync_required\`; oversized delta → \`changes_budget_exceeded\`
-  (raise \`max_bytes\`, omit comments, or resync via \`read_page\`).
+- Advance your saved \`revision\` only after consuming the delta or reconciling
+  a fresh read. On \`resync_required\` for an unavailable or expensive content
+  baseline, use \`read_page\` with \`include_content: false\`, then pass its
+  \`revision\` with the relevant \`node_ids\`. If you mirror the whole Page, refresh all content.
+  For \`changes_budget_exceeded\`, raise \`max_bytes\`, omit comments, or resync.
 
 ### Presence
 
