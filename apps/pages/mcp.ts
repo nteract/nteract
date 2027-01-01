@@ -530,7 +530,7 @@ export const tools: McpToolDescriptor[] = [
   ),
   tool(
     "read_asset",
-    "Inspect/preview/download one asset or source. Pass page_id or project_id + one asset_id or source_id (list sources: read_page sources:true). Images return native content; large previews return signed URLs.",
+    "Pass page_id or project_id, never both. Use exactly one asset_id or source_id (list via read_page sources:true). Native images, signed URLs for large/unsupported previews.",
     {
       page_id: page,
       asset_id: string,
