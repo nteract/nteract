@@ -63,7 +63,7 @@ import { pageChits } from "./page-chits.ts";
 import { bareLinkPaste } from "./bare-links.ts";
 import { createPageMentionContext } from "./mention-context.ts";
 import { ViewerProfile } from "./ProfilePicture.tsx";
-import { wordgardComponents } from "./wordgard-components.ts";
+import { wordgardMentionComponents } from "./wordgard-mentions.ts";
 import { CurrentPage, CurrentProject } from "./current-page.ts";
 import { registerEditor } from "./editor-focus.ts";
 import { PROSE_ENTRY_ATTRIBUTES } from "./prose-entry.ts";
@@ -165,7 +165,7 @@ function nativeConfig({
     // and the hover card's hooks; the open Page's own links don't.
     pagesLinkShape({ currentPageId, currentProjectId }),
     pageChits({ currentPageId, currentProjectId }),
-    wordgardComponents({
+    wordgardMentionComponents({
       mentions: createPageMentionContext(currentPageId, {
         viewerPrincipal,
         inComment: true,
