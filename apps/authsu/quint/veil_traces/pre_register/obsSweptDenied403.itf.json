@@ -1,0 +1,342 @@
+{
+  "vars": [
+    "seeded",
+    "sawOfferOk",
+    "configMissing",
+    "lastDbMutated",
+    "clock",
+    "lastToken",
+    "secret",
+    "org",
+    "lastAction",
+    "invitation",
+    "lastResponse",
+    "mbt::actionTaken",
+    "mbt::nondetPicks"
+  ],
+  "states": [
+    {
+      "#meta": {
+        "index": 0
+      },
+      "seeded": false,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "org": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastAction": {
+        "tag": "ActNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "init",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 1
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "0"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "Some",
+        "value": {
+          "kind": {
+            "tag": "KindInvitation",
+            "value": {
+              "#tup": []
+            }
+          },
+          "expiresAt": {
+            "#bigint": "2"
+          },
+          "revokedAt": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "org": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "Some",
+        "value": {
+          "invType": {
+            "tag": "InvFirstRun",
+            "value": {
+              "#tup": []
+            }
+          },
+          "numInvites": {
+            "#bigint": "1"
+          },
+          "uses": {
+            "#bigint": "0"
+          },
+          "boundOrg": {
+            "tag": "None",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "seedScenario",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "Some",
+          "value": {
+            "tag": "SeedFirstRunPersonal",
+            "value": {
+              "#tup": []
+            }
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 2
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": true,
+      "clock": {
+        "#bigint": "0"
+      },
+      "lastToken": "",
+      "secret": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "org": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastAction": {
+        "tag": "ActEnv",
+        "value": {
+          "#tup": []
+        }
+      },
+      "invitation": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastResponse": {
+        "tag": "RespNone",
+        "value": {
+          "#tup": []
+        }
+      },
+      "mbt::actionTaken": "sweepSecret",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        }
+      }
+    },
+    {
+      "#meta": {
+        "index": 3
+      },
+      "seeded": true,
+      "sawOfferOk": false,
+      "configMissing": false,
+      "lastDbMutated": false,
+      "clock": {
+        "#bigint": "0"
+      },
+      "lastToken": "tok_present",
+      "secret": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "org": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastAction": {
+        "tag": "ActDenied",
+        "value": {
+          "tag": "DeniedSwept",
+          "value": {
+            "#tup": []
+          }
+        }
+      },
+      "invitation": {
+        "tag": "None",
+        "value": {
+          "#tup": []
+        }
+      },
+      "lastResponse": {
+        "tag": "RespErr",
+        "value": {
+          "status": {
+            "#bigint": "403"
+          },
+          "code": {
+            "tag": "ErrInvalidInvitation",
+            "value": {
+              "#tup": []
+            }
+          }
+        }
+      },
+      "mbt::actionTaken": "preRegister",
+      "mbt::nondetPicks": {
+        "delay": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "fault": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "sc": {
+          "tag": "None",
+          "value": {
+            "#tup": []
+          }
+        },
+        "tok": {
+          "tag": "Some",
+          "value": "tok_present"
+        }
+      }
+    }
+  ]
+}

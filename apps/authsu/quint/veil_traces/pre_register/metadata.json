@@ -1,0 +1,61 @@
+{
+  "spec": "quint/pre_register.qnt",
+  "main": "pre_register",
+  "quint_version": "0.35.1",
+  "generated_at": "2027-01-01T07:35:07.758Z",
+  "verify": {
+    "passed": true,
+    "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+    "quint_version": "0.35.1"
+  },
+  "traces": {
+    "obsAdvisoryRevokedAfterOk403.itf.json": {
+      "itf_sha256": "d2ecb41c1b8065e5cad06a8e8a86adf32130ae706e743ef09e7e7366968cb020",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:34:06.639Z"
+    },
+    "obsFirstRunSecretDenied403.itf.json": {
+      "itf_sha256": "b9c2db1d50b9cb25a5bd13af73bd043eebb3d241dfd7b9b1926662c1ac4428e9",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:32:04.034Z"
+    },
+    "obsOfferAfterOrgRename200.itf.json": {
+      "itf_sha256": "17e7e942bcaeb68083b798691338f30cc088e384c1674c761e49cd27ef8538e9",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:32:34.939Z"
+    },
+    "obsRaisedCapStillExpired403.itf.json": {
+      "itf_sha256": "00676e7189018176989dde87c3e1cf861e495a738d829fe8f9e056852170df68",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:33:36.112Z"
+    },
+    "obsRecoveryTokenDenied403.itf.json": {
+      "itf_sha256": "9bfd4c6a5d8451c9758739b31ccf058710c24fe4414c124484b55cace41a37d9",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:31:33.548Z"
+    },
+    "obsReopenedExhausted200.itf.json": {
+      "itf_sha256": "27fb5187f3bdb1ee225d0246aec2c8ca1f50531272290866997fd97904be42d5",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:33:05.498Z"
+    },
+    "obsSweptDenied403.itf.json": {
+      "itf_sha256": "c0d054ebf29e42741eb2f7cd3a4539e3374f136c37b8838dd1aa75efac6539cb",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:35:07.758Z"
+    },
+    "obsUnconfiguredOk200.itf.json": {
+      "itf_sha256": "d9bea1c56d57e61492bef9f6c25d97dee760b0dccc62da6f2079f0982cd4e124",
+      "spec_sha256": "6270b1940e38b5541bad2188170d02725e7f18f784a88dfc2996fec164f23ebe",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T07:34:37.084Z"
+    }
+  }
+}
