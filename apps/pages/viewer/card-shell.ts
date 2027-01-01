@@ -19,7 +19,7 @@
 // image. `renderCardImages` composes them for both themes, for a caller that
 // stores the picture: it stops before the raster when a widget is unfinished
 // or a view failed (`unfinishedFirstScreen`), and when the caller's `accept`
-// declines (card-backfill.ts). An executable view (module or anywidget) draws
+// declines (card-backfill.ts). An executable view draws
 // its title, unless the caller passes `snapshotRasterizer`: then it runs in
 // its output frame and draws a snapshot. Only the backfill passes it.
 //

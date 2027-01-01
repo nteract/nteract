@@ -53,6 +53,7 @@ import { titleLengthWarning } from "../model/title-length-warning.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { listStartWarning } from "../model/list-start-warning.ts";
 import { mermaidSyntaxWarnings } from "../model/mermaid-warning.ts";
+import { placeholderTextWarnings } from "../model/placeholder-warning.ts";
 import { pagePreview } from "../model/page-preview.ts";
 import { pageCard } from "../model/page-card.ts";
 import { currentSnapshots, saveViewSnapshot } from "./view-snapshots.ts";
@@ -618,6 +619,7 @@ export async function run(
             openingTitleWarning(doc),
             listStartWarning(args.markdown),
             ...mermaidSyntaxWarnings(doc),
+            ...placeholderTextWarnings(doc),
           ].filter(Boolean);
           const documentId = interpretAsDocumentId(generateAutomergeUrl());
           const metadata: PageHostRecord = {

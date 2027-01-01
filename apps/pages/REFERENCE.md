@@ -202,6 +202,13 @@ lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
 `replace_nodes`. The editor resets a typed start to 1 too
 (`wordgardListStarts`), with no warning.
 
+A read shows a placed view as `[View: <view_id>]` and a source-bound dataframe
+as `[Dataframe: <title>; source: <source_id>]`. Written as Markdown, either line
+is plain text. `create_page` and `edit_page` receipts carry a `placeholder_text`
+warning ([placeholder-warning.ts](model/placeholder-warning.ts)) for each
+top-level paragraph the write left as only such a line, up to 16. It gives the
+paragraph's `node_id` and the operations that put the node in its place.
+
 The interface keeps navigation and account actions outside the document, with
 contextual formatting, a searchable Pages list, and System/Light/Dark appearance
 using nteract's shared tokens. Theme preferences are browser-local. **Copy as
@@ -2111,8 +2118,8 @@ consumers; search appears when more than one source is listed):
   attribution (marking agent labels as client-provided), retained revision
   history, and connections from placed tables and views. Selecting a connection
   locates it in the Page. Distinguishes following vs. pinned bindings (including
-  pins whose revisions are no longer retained). Anywidget connections come from
-  the shared direct-reference inventory (module, stylesheet, paired buffers,
+  pins whose revisions are no longer retained). View connections come from
+  the shared direct-reference inventory (module, stylesheet, data, imports,
   child models), listing each spec location separately even when sharing one
   source transfer. Covers offscreen and repeated placements (holding view
   replicas while open and releasing on close); unreadable content or unavailable
@@ -2401,7 +2408,7 @@ root is:
 
 `spec` is collaborative text: a rewrite replaces it with `updateText`. For Vega-Lite, `data`
 names exactly the datasets the spec reads, each bound to one of the Page's
-sources. Anywidget references live only in `spec`; its stored `data` is empty
+sources. A JavaScript view's references live only in `spec`; its stored `data` is empty
 and omitted from API reads/writes. View summaries expose derived `dependencies`
 with `{source, role, location}` for those references. If a stored widget spec cannot be inspected, its summary retains the view metadata and revision with `dependencies_unavailable: true` instead of breaking the Page read. A data name matches `^[A-Za-z_][A-Za-z0-9_-]{0,63}$` and is never
 `constructor`, `prototype` or `__proto__`; a view binds at most 32. Every map
@@ -2491,42 +2498,40 @@ browser write access and refuses a frame that changes one
 `pages.view:1`; a client that doesn't still opens the Page. Discovery lists
 the views that exist as `documents.views`, `{ [view_id]: documentId }`.
 
-### Anywidget outputs
+### JavaScript views
 
-`application/vnd.nteract.anywidget.v2+json` hosts standard
-[Anywidget Front-End Modules (AFM)](https://anywidget.dev/en/afm/) with local model
-state and no backend. A minimal spec is `{ "module": { "source_id": "counter-module" }, "state": { "count": 0 } }`.
+`application/vnd.nteract.module-view.v1+json` hosts an
+[Anywidget Front-End Module (AFM)](https://anywidget.dev/en/afm/) and its model,
+with no backend. Its stored spec holds the fields `set_view` takes:
 
 ```json
 {
   "module": { "source_id": "audio-module", "revision": "3" },
   "stylesheet": { "source_id": "audio-style" },
-  "state": { "time": 0, "audio": {} },
-  "buffers": [{ "source": { "source_id": "recording" }, "path": ["audio", "bytes"] }]
+  "state": { "time": 0 },
+  "data": { "audio": { "source_id": "recording", "as": "bytes" } }
 }
 ```
 
-`module` references a `text/javascript` source; optional `stylesheet` references
-`text/css`. Each reference is `{source_id, revision?}`. A buffer pairs its
-`source` with a `path` that inserts a DataView into initial `state`. Intermediate
-containers and array slots must exist (use null placeholders); object leaves may
-be absent. Paths cannot overlap or traverse prototype keys. The widget accesses
-these values through `model.get()`, without a Pages-specific input prop.
+`module` binds a `text/javascript` source, and is the only required field.
+`stylesheet` binds `text/css`, and `imports` binds up to 16 names to JavaScript
+sources. `state` holds initial JSON values, and `data` binds up to 32 sources to
+model keys; one key is in at most one of them. A `data` key holds a file object,
+a `DataView` with `as: "bytes"`, or the parsed value with `as: "json"`.
+`persistence` declares the `state` keys stored in the Page's `pages.state`
+document ([shared/view-state.ts](shared/view-state.ts)).
 
-Optional `models` maps child IDs to definitions with the same `module`,
-`stylesheet`, `state` and paired `buffers` fields. Use `"anywidget:<id>"`
-references in state and the standard `host.getWidget()` / `host.getModel()` APIs.
-The root ID is `root`; child IDs are unique safe names other than `root`.
-There are at most 32 models, 32 buffers per model and 32 distinct source-version
-references. Equal references share one byte transfer; following and pinned
-references stay distinct. The complete spec is bounded by 64 KiB.
+Optional `models` maps up to 31 child ids to definitions with their own
+`module`, `stylesheet`, `state` and `data`. Reference one as `"anywidget:<id>"`
+in state and resolve it with `host.getWidget()` or `host.getModel()`. The root's
+id is `root`. A view binds at most 32 distinct modules and stylesheets, and its
+spec is at most 64 KiB.
 
-The Pages adapter (`shared/module-view.ts`) compiles these references to the
-output-frame library's existing named-byte envelope. `viewDependencies` provides
-the inventory used by admission, view summaries and renderer subscriptions.
-The host checks each source, retained pin and module/CSS media type before
-saving; the renderer rechecks types when following a changed source. The stored
-view accepts no `data` alias map. The AFM API and iframe transport are unchanged.
+`compileModuleView` ([shared/module-view.ts](shared/module-view.ts)) checks a
+spec and lists its bindings. `viewDependencies` provides that inventory to
+admission, view summaries and renderer subscriptions. The host checks each
+source, retained pin and media type before saving; the renderer rechecks types
+when following a changed source.
 
 Upload ESM, CSS, WAV (`audio/wav`), JSON (`application/json`), CSV (`text/csv`), arbitrary binary (`application/octet-stream`)
 or Parquet with a new source ID and name, or write ESM, CSS, JSON or CSV up to 256 KiB as `set_source` `text` with its `media_type` and no upload (Sources document, above). Use `set_source` for an existing asset or a refresh. ESM, CSS, WAV and generic
@@ -2543,43 +2548,34 @@ revisions, fetches authorized assets, verifies types, sizes and hashes, and
 transfers only those bytes to the separate output origin. The frame's lifetime
 follows the view's code: its media type, spec, catalog revision, and the asset
 of each module, stylesheet and import. A change to any of them destroys the
-frame and starts fresh from initial state. A followed buffer source that moves
-to a new asset stays in the mounted frame when the widget listens with
-`model.on("change:<key>", …)` on a key that holds its path: Pages loads the new
-bytes and sets that key, so the listener fires and local state is kept. A
-widget with no such listener is mounted again with the new bytes. A title change
+frame and starts fresh from initial state. A followed data source that moves to
+a new asset stays in the mounted frame when the key's model has a
+`change:<key>` or `change` listener: the key takes the new value, the listener
+fires and local state is kept. A view with no such listener is mounted again.
+A title change
 relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
 ([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
-says so beside the view. Local
-interactions are neither shared nor persisted; agents cannot observe them.
-`save_changes()` is callable and local-only. `send()` throws a descriptive
-no-backend error; `msg:custom` subscriptions are accepted but receive no backend
-messages. Python-dependent widgets require adaptation. This is an AFM host,
-not a Jupyter kernel/comm manager or an importer of arbitrary ipywidget bundles.
+says so beside the view. `save_changes()` publishes the changed root keys that
+`persistence` declares; every other key stays in the frame. `send()` warns once
+and delivers nothing.
 
 The reusable `@nteract/output-frame` package owns the sandbox, versioned
 MessagePort handshake, binary transport, local model registry, factory,
-initialization, exports, multi-view rendering and teardown. Async initialization
-has a 10-second timeout; failed instances do not retry within that mount.
+initialization, exports, multi-view rendering and teardown. A child model's
+initialization has a 10-second timeout; the entry's is bounded by the mount's
+startup limit. Failed instances do not retry within that mount.
 Each asset is at most 5 MiB, and the total is 32 MiB. Stored JavaScript and CSS
 are served from Pages as octet-stream attachments with `nosniff`.
 
 Pages supplies resolved light/dark theme and semantic design tokens; updates
 preserve local widget state. The shell provides responsive layout and base
 styles for native controls. It has network access, but no Page credentials,
-asset-fetch proxy, page writes, kernel messages or microphone capture. ESM must
-be self-contained or use absolute HTTPS imports. Frameworks can be bundled into
-an AFM; Pages does not provide a React/shadcn runtime or Tailwind compiler.
-See [the package guide](../../packages/output-frame/README.md).
+asset-fetch proxy, page writes, kernel messages or microphone capture. See
+[the package guide](../../packages/output-frame/README.md).
 
-The v2 type replaces the preproduction `application/vnd.nteract.anywidget.v1+json`
-alias-based envelope. Old experimental views are unsupported until explicitly
-rewritten with v2 spec and their observed view revision. There is no legacy
-renderer or automatic content conversion; Pages and their assets are not reset.
-The authoring format's version is independent of the frame path and the port
-protocol. The output host serves a fixed bootstrap at the frame path, and the
+The output host serves a fixed bootstrap at the frame path, and the
 viewer sends the frame runtime from its own build; see the
 `@nteract/output-frame` README. The shell deployment remains separate from
 Pages and the notebook output host.
@@ -2719,16 +2715,15 @@ A pinned revision is checked against `history` because it holds the asset of
 each revision it keeps; a source keeps its newest 50.
 
 Before the slot, set_view reads the text of an executable view's modules (the
-entry and each import, or an anywidget's modules) at the versions the view
+entry, each import and each child model's module) at the versions the view
 binds and lexes their imports ([worker/view-imports.ts](worker/view-imports.ts),
 [shared/module-imports.ts](shared/module-imports.ts)). A view can use the
 host's libraries (`/llms/libraries.txt` or `read_page` with `views: true` / `view_id`): every save of an executable view
 records the host's `catalog_revision`. A
 module view's static import that can't load is the refusal above. An
-`import("…")` with a literal that can't load, a module the lexer can't parse,
-and every finding for an anywidget view are warnings on the edit
-(`unresolved_dynamic_import`, `module_unparsed`, `unresolved_import`), stored
-with the receipt. The first import warning of a view says what the view can
+`import("…")` with a literal that can't load and a module the lexer can't parse
+are warnings on the edit (`unresolved_dynamic_import`, `module_unparsed`),
+stored with the receipt. The first import warning of a view says what the view can
 import; the others don't repeat it.
 
 One write's check reads each asset once, waits 5 seconds on module bytes in
@@ -6431,8 +6426,7 @@ earlier build is redrawn on its owner's next visit.
 The rasterizer can't read a view's sandboxed output frame, so a view reaches
 the picture as a PNG the frame draws itself. A chart mounts its frame in the
 owner's own document, asks it for a snapshot (`OutputHandle.snapshot`), and
-shows the PNG as an `<img>` in the card. An executable view (a module or
-anywidget view) draws its title as a caption by default. A caller of
+shows the PNG as an `<img>` in the card. An executable view draws its title as a caption by default. A caller of
 `readOnlyPageConfig` opts in by passing `snapshotRasterizer`, a function that
 resolves with the frame rasterizer's text
 ([frame-rasterizer.ts](viewer/frame-rasterizer.ts), built into

@@ -86,7 +86,7 @@ the main viewer or Worker bundles.
 
 - **Cross-origin iframe isolation:** Charts run inside the same
   `sandbox="allow-scripts"` cross-origin `@nteract/output-frame` iframe as
-  module and anywidget views, using `vega-interpreter` under the frame's
+  JavaScript views, using `vega-interpreter` under the frame's
   no-`eval` CSP and denying external URL loads.
 - **Interactive charts:** Full Vega-Lite v6 interactivity is supported,
   including `params` (point and interval selections, `bind: "scales"` pan/zoom,
@@ -138,7 +138,7 @@ The **Sources** item in the **…** menu and source names under a Page's title
 open a read-only source inspector (sharing the comments dock on desktop, or a
 sheet on phones). Selecting a source shows a preview (schema from footer
 metadata in a narrow pane, or a Sift table when wider), live metadata, retained
-revisions, and placed tables or views (including anywidget inputs) with jumps
+revisions, and placed tables or views (including view inputs) with jumps
 to each placement. The preview stays visible when switching between Connections
 and Revisions, and search appears when a Page has multiple sources. Run
 `pnpm run e2e -- sources-panel` to verify it against a local host.

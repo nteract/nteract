@@ -1005,7 +1005,7 @@ ${part.datasetReaderParagraph}
   to ${INLINE_SOURCE_BATCH_MAX_BYTES / 1024} KiB of text in all, counted as JSON
   with its escapes, in a \`set_source\`-only \`edit_page\` batch
   (\`{"op": "set_source", "source_id": "settings", "text": "{\\"limit\\": 10}", "media_type": "application/json"}\`);
-  JSON sources are for views (Vega-Lite, AnyWidget, or module views) and the
+  JSON sources are for views and the
   Sources pane—dataframes render only Parquet and CSV.
   Larger files, Parquet, and binaries upload via \`create_page_asset_upload\`
   and pass \`asset_id\`. Full rules:
@@ -1454,7 +1454,7 @@ node_id, heading and match_kind. The heading may be a bounded preview
 describe its revision, even on retries after later edits. A warning means the
 write succeeded; it is not a reason to repeat it. edit_page receipts use the
 same list for marks_dropped (see Operations). create_page and Markdown edits
-use it for list_numbers_reset and mermaid_syntax_error. set_view and set_source
+use it for list_numbers_reset, mermaid_syntax_error and placeholder_text. set_view and set_source
 use it for a view import that can't load (see /llms/views.txt).
 
 The detector checks only the first nonempty top-level body node. It compares

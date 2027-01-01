@@ -3,6 +3,7 @@ import { assertDocumentLimits, assertIntentSize } from "../model/limits.ts";
 import { titleLengthWarning } from "../model/title-length-warning.ts";
 import { openingTitleWarning } from "../model/title-warning.ts";
 import { mermaidSyntaxWarnings, touchedEditNodeIds } from "../model/mermaid-warning.ts";
+import { placeholderTextWarnings } from "../model/placeholder-warning.ts";
 import { NONCE_ERROR_MESSAGE } from "../model/nonce.ts";
 import { guardPassageEdits, PASSAGE_OPS } from "../model/passage-edits.ts";
 import { rebaseEdits } from "../model/rebase-edits.ts";
@@ -499,6 +500,7 @@ export async function documentMutation({
               openingTitleWarning(after),
               ...editWarnings(result),
               ...mermaidSyntaxWarnings(after, touchedEditNodeIds(result)),
+              ...placeholderTextWarnings(after, touchedEditNodeIds(result)),
             ].filter(Boolean)
           : [];
       const heads = A.getHeads(after);
@@ -517,7 +519,11 @@ export async function documentMutation({
         heads,
         changes,
         ...(companionEntry && { companion: companionEntry }),
-        receipt: { page_id: pageId, result: result ?? null },
+        receipt: {
+          page_id: pageId,
+          result: result ?? null,
+          ...(warnings.length ? { warnings } : {}),
+        },
       };
       assertIntentSize(key, [...changes, ...(companionChanges ?? [])], {
         fingerprint: entry.fingerprint,

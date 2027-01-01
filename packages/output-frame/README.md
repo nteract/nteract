@@ -22,7 +22,7 @@ const output = mountModuleOutput(element, {
   hostContext: { theme: 'light' },
 });
 // A new recording reaches the mounted model; changed code needs a new mount.
-output.setData('recording', newWavBytes);
+output.setData('data/recording', { value: newWavBytes });
 output.destroy();
 ```
 
@@ -86,53 +86,46 @@ Startup timeouts (`outputTransition` in `src/lifecycle.ts`):
 - **`bootTimeoutMs` (default 10s)**: bounds `booting`. On expiry, reports `"The output frame did not start. The output host may need an update."`
 - **`timeoutMs` (default 20s)**: bounds the whole mount. On expiry, reports the boot error if still `booting`, or `"The output took too long to start."` otherwise.
 
-## Anywidget views
+## Views
 
-### Anywidget lifecycle and local model
-
-The default ESM export is a standard AFM object or async factory:
+`mountModuleOutput(container, {kind: 'module', assets, stylesheet?, state?, models?, imports?}, {files})` mounts one view.
+Its root module is the asset named `entry`.
+A module's default export is an AFM object or async factory, or it exports a named `render({model, el, signal, host})`:
 
 - `initialize` runs once per model before any `render`; both may be async.
 - Each hook receives an `AbortSignal` for its lifetime. Returned cleanup callbacks run on abort, even if the hook resolves after cancellation.
 - An object returned from `initialize` is exposed as `exports` on the widget handle.
-- Initialization times out after 10 seconds and never retries within the same mount.
+- A child model's initialization times out after 10 seconds. The entry has only the mount's startup limit. Neither retries within the same mount.
 
 Local model behavior:
 
-- `model.get/set/on/off` operate locally; `change:key` callbacks take no arguments.
+- `change:<key>` fires as each key is set. A bare `change` fires once for all keys set before the next microtask. Neither passes arguments.
 - Listeners are scoped to the initialization or view lifetime. Teardown removes them, and one view's `off()` cannot clear a sibling's listeners. Values stay shared across views.
-- `save_changes()` is a no-op and never writes to the embedding product or a kernel.
-- `send()` throws a descriptive no-backend error. `msg:custom` listeners may register, but no remote peer supplies messages.
+- `save_changes()` passes changed root keys named in `persistedKeys` to `onStateSave`. Every other key stays local.
+- `send()` warns once per model and delivers nothing. `msg:custom` listeners may register, but no remote peer supplies messages.
 - Removing or reloading an output, or changing its code, resets to initial state. Data changes handled by a listener do not (see [Data changes](#data-changes)).
 
-### Buffers, child models, and styling constraints
+### Child models and styling constraints
 
-- **Buffers**: `buffers` and `buffer_paths` follow Jupyter's parallel convention. `buffers` names assets; `buffer_paths` identifies object keys and numeric array indices in `state`, where the runtime restores `DataView`s. Parent containers and array slots must exist (null placeholders work); object leaves may be absent. Paths cannot overlap or traverse prototype keys. Modules read values via `model.get`; there is no `output.inputs` prop.
-- **Child models**: optional `spec.models` maps child IDs to the same widget shape (without nested `models`). The root ID is `root`. A state value `"anywidget:slider"` references `models.slider`.
+- **Child models**: optional `models` maps child IDs to `{module, stylesheet?, state?}`, where `module` and `stylesheet` name assets. The root ID is `root`. A state value `"anywidget:slider"` references `models.slider`.
 - **Child handles**: `host.getWidget(ref)` waits for initialization and returns `{ exports, render }`; `host.getModel(ref)` resolves its local model. Multiple views share the model and factory closure with separate view signals. Pass a signal to `handle.render({el, signal})` to end a view early; the resolving parent view's lifetime always applies too, even outside its DOM. Removing a connected view element aborts its signal.
 - **Model errors and scope**: malformed or missing references reject; stalled initialization rejects. Local reference reassignment works for registered models. No registry spans iframe mounts or accesses another output's data.
-- **CSS and imports**: CSS injects once per initialized model and is removed on disposal. `_esm` and `_css` traits hold the supplied source text. Relative ESM imports do not work in Blob modules; use bundled code or absolute HTTPS imports. Module/CSS updates require a new mount, not `model.set`.
+- **CSS and imports**: CSS injects once per initialized model and is removed on disposal. Relative ESM imports do not work in Blob modules; use bundled code or absolute HTTPS imports. Module/CSS updates require a new mount, not `model.set`.
 - **Non-goals**: arbitrary ipywidget managers, Python callbacks, kernel comms, and custom Python serializers are not provided. Use standard AFM types and framework bridges; Pages theme helpers are optional extensions.
 
 ## Pages authoring, deployment, and security boundaries
 
-- **Pages authoring format**: Pages authors use `application/vnd.nteract.module-view.v1+json` via flat `set_view` fields: `module: {source_id, revision?}`, optional `stylesheet`, `state`, `imports`, `data` (file objects by default, or `as: "bytes"` / `as: "json"`), and optional child `models`. This is a Pages format, not an upstream MIME type. See [the Pages spec](../../apps/pages/REFERENCE.md#anywidget-outputs).
+- **Pages authoring format**: Pages authors use `application/vnd.nteract.module-view.v1+json` via flat `set_view` fields: `module: {source_id, revision?}`, optional `stylesheet`, `state`, `imports`, `data` (file objects by default, or `as: "bytes"` / `as: "json"`), and optional child `models`. This is a Pages format, not an upstream MIME type. See [the Pages spec](../../apps/pages/REFERENCE.md#javascript-views).
 - **Adapter boundary**: the Pages adapter validates and resolves references into the named-byte envelope above. This library has no source IDs, revision lookup, or authorization logic; AFM code sees the same model values. The authoring format version is independent of the frame path and port protocol.
 - **Payload bounds**: `preparePayload` requires exact asset references, validates module/CSS media types, and limits assets to 5 MiB each and 32 MiB total. Pages also enforces spec-size and source authorization limits.
 - **Separate deploys**: because the runtime travels with the page, only bootstrap changes require coordination. Add a new versioned frame path, keep serving the previous path for at least one release, and deploy the output host before the embedding app mounts the new path. Pages lists served paths in `apps/pages/shared/output-frame-paths.ts`.
 - **Security boundary**: the frame CSP permits external HTTPS modules, WASM, and broad network access, so output code can disclose every byte given to it. Isolation protects the host DOM and storage; it does not keep untrusted inputs confidential or prevent browser-wide denial of service. Keep credentials off the output domain and enforce CSRF protection on authenticated host endpoints.
 - **Pages lifecycle**: the embedding product decides when a mount runs and authorizes every input. Pages renders automatically in its viewport lifecycle, remounts on code changes, delivers data changes via `setData` (remounting if unhandled), and shows a Retry button on failure.
 
-## Module views
+## File inputs and the `File` object
 
-`mountModuleOutput(container, {kind: 'module', assets: {entry}, imports?}, {files})` mounts one entry module.
-If it exports a named `render({model, el, signal, host})`, that function runs.
-Otherwise, its default export runs as an AFM object or factory (like an anywidget view, but without an initialization timeout; the host's startup limit bounds slow top-level imports).
-Both receive a local model with `model.get/set/on/off`, a no-op `save_changes()`, and a throwing `send()`.
-
-### File inputs and `File` object API
-
-`files` maps up to 32 `data/<alias>` names to embedder-supplied file providers:
+`files` maps up to 32 data names to inputs: `data/<alias>` for a key on the root model, `models/<id>/data/<alias>` for a key on a child.
+An input is `{value}`, where bytes arrive as a `DataView` and JSON as it is, or a file provider:
 
 ```ts
 {
@@ -203,23 +196,22 @@ The table wrapper (`src/table.ts`) matches Apache Arrow JS naming:
 ## Data changes
 
 `handle.setData(name, value)` pushes a new data input to a mounted view.
-`name` must be declared at mount: a `data/<alias>` on a module view, or an anywidget buffer name that is not also a module or stylesheet name (any other name throws).
-Module views take a file input; anywidget buffers take a `Uint8Array`.
+`name` must be one the mount declared in `files`; any other name throws.
 
-The parent sends `{type: 'data', name, input}` on the mount port, where `input` is `{bytes}` (a transferred dedicated copy) for an anywidget buffer or `{mimeType, size, port}` (a new port) for a module file.
+The parent sends `{type: 'data', name, input}` on the mount port, where `input` is `{value}` (bytes as a transferred copy) or `{mimeType, size, port}` (a new port) for a file.
 The message carries only names, data, and ports; the frame ignores undeclared names.
 
 - **Ordering**: the host sends data only after `ready`. Earlier changes coalesce (latest per name) and flush in order at `ready`. Failed or disposed mounts drop them (`dataTransition` in `src/lifecycle.ts`).
 - **Port replacement**: replacing a file closes its old port, dropping queued reads and aborting in-flight ones. Pending and future calls on the old file object reject as aborted. The new port shares the same read budget.
-- **Frame updates**: for a module view, the model key gets a new file object and emits `change:<alias>`. For an anywidget buffer, each model key holding a bound path gets a copy with a new `DataView` at that path and emits `change:<key>` once (other local values under that key remain).
-- **Listener gating**: the frame applies a change only if at least one affected key has a `change:<key>` listener (listen with `model.on("change:<alias>", …)` to update in place). If none listens, it skips the update and replies `{type: 'unhandled-data', name}`. If any affected key listens, all affected keys update (`dataDecision` and `receiveDataChange` in `src/data.ts`).
+- **Frame updates**: the key takes the new value or file object, and its model emits `change:<alias>` and `change`.
+- **Listener gating**: the frame applies a change only if the key's model has a `change:<alias>` or `change` listener. Otherwise it keeps the old value and replies `{type: 'unhandled-data', name}` (`receiveDataChange` in `src/data.ts`).
 - **Host callback**: the host invokes `onUnhandledData(name)` only in `ready`, only for a declared name, and at most once per sent data message (`answerTransition` in `src/lifecycle.ts`). Unsolicited or duplicate replies are ignored; applied changes send no ack.
 - **Remount requirement**: after `onUnhandledData`, the embedder must remount the view because the old file port is already closed. Pages remounts from its newest inputs whenever a view does not listen.
 - **Local writes**: `model.set` on a data key stays local, like any other key.
 
 ## Read budget
 
-A module view can bind up to 32 files, and each `read(offset, length)` triggers an embedder request (often an authorized range request).
+A view can bind up to 32 files, and each `read(offset, length)` triggers an embedder request (often an authorized range request).
 One shared read budget per mount bounds that load (`src/read-budget.ts`):
 
 - At most 8 reads are in flight at once across the view.
