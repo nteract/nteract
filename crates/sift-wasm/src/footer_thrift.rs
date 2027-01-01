@@ -140,14 +140,28 @@ pub(crate) struct RawPageHeader {
     /// Values in the page; for a data page, nulls too.
     pub(crate) values: i32,
     pub(crate) dictionary: bool,
+    /// A data page's Thrift `Encoding`.
+    pub(crate) encoding: i32,
+}
+
+impl RawPageHeader {
     /// A data page whose values are dictionary indexes.
-    pub(crate) uses_dictionary: bool,
+    pub(crate) fn uses_dictionary(&self) -> bool {
+        !self.dictionary && DICTIONARY_ENCODINGS.contains(&self.encoding)
+    }
+
+    /// A data page whose values can share a prefix stored once.
+    pub(crate) fn shares_prefixes(&self) -> bool {
+        !self.dictionary && self.encoding == DELTA_BYTE_ARRAY
+    }
 }
 
 /// Thrift `PageType::DICTIONARY_PAGE`.
 const DICTIONARY_PAGE: i32 = 2;
 /// Thrift `Encoding::PLAIN_DICTIONARY` and `RLE_DICTIONARY`.
 const DICTIONARY_ENCODINGS: [i32; 2] = [2, 8];
+/// Thrift `Encoding::DELTA_BYTE_ARRAY`.
+const DELTA_BYTE_ARRAY: i32 = 7;
 
 /// Read the page header at the start of `buf`, and its length in bytes.
 pub(crate) fn read_page_header(buf: &[u8]) -> Result<(RawPageHeader, usize), String> {
@@ -542,9 +556,7 @@ impl<'a> Reader<'a> {
                         if field == 1 {
                             header.values = self.read_i32()?;
                         } else if field == encoding {
-                            let encoding = self.read_i32()?;
-                            header.uses_dictionary =
-                                id != 7 && DICTIONARY_ENCODINGS.contains(&encoding);
+                            header.encoding = self.read_i32()?;
                         } else if field == statistics {
                             self.known_struct(S::Statistics)?;
                         } else {
