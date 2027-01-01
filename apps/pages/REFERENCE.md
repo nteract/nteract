@@ -4604,7 +4604,10 @@ placed among them. Each change names its block's writers since the baseline
 supply deleted message bodies. A revision the host no longer knows returns
 `resync_required`, and so does a change in content the host can't name by
 node id (text stored in a form this build doesn't index): one such change
-withholds the whole delta until that content is rewritten or removed; oversized deltas return `changes_budget_exceeded`, never
+withholds the whole delta until that content is rewritten or removed. If
+resolving historical node IDs would exceed the cursor scan budget, the host
+also returns `resync_required`. Read the current outline and relevant passages
+before saving a fresh baseline. Oversized deltas return `changes_budget_exceeded`, never
 partial success. Advance a saved revision only after consuming a successful
 response or resynchronizing with focused reads.
 
