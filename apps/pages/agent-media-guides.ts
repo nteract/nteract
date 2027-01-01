@@ -758,9 +758,9 @@ A view is a module plus a model. \`data\` binds sources to model keys and \`stat
 - \`useModelState("key")\` returns \`[value, setValue]\` for a key in \`state\`.
 - \`useLocalState("key")\` is for hover and other values that must never sync.
 
-State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"filters.region"}}\` links the view’s \`useChannel("region")\` to inline \`<Stat channel="filters.region" />\` / \`<Text channel="filters.region" />\` in prose (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data).
+State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"filters.region"}}\` links \`useChannel("region")\` to \`<Text channel="filters.region" />\` for strings or \`<Stat channel="filters.region" />\` for numbers (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data).
 
-Send \`set_view_state\` alone. Optional \`expected\` mirrors \`patch\`. If \`map\` declares this link, either target updates the same channel.
+Send \`set_view_state\` alone. Optional \`expected\` mirrors \`patch\`. For this link on \`map\`, either target updates one channel.
 
 - View key — \`view_id:"map"\`, \`patch:{region:"West"}\` or \`reset:["region"]\`.
 - Channel — \`channel:"filters.region"\`, \`patch:{value:"West"}\` or \`reset:["value"]\`.

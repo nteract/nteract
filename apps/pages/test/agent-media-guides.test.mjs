@@ -332,8 +332,8 @@ test("the views guide uses the local alias for useChannel and the global name fo
   assert.ok(guide.includes('{"region":{"scope":"channel","name":"filters.region"}}'));
   assert.ok(guide.includes('useChannel("region")'));
   assert.ok(!guide.includes('useChannel("filters.region")'));
-  for (const component of ["Stat", "Text"])
-    assert.ok(guide.includes(`<${component} channel="filters.region" />`));
+  assert.match(guide, /<Text channel="filters\.region" \/>` for strings/);
+  assert.match(guide, /<Stat channel="filters\.region" \/>` for numbers/);
   assert.ok(guide.includes('patch:{region:"West"}'));
   assert.ok(guide.includes('channel:"filters.region"'));
   assert.ok(guide.includes('patch:{value:"West"}'));
