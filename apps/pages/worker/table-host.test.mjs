@@ -7,6 +7,7 @@ import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
 import { sockets, tableStorage, tableWorld } from "./table-fixture.mjs";
 import worker from "./index.ts";
 import { LiveTable } from "./table-host.ts";
+import { fingerprint } from "./mutations.ts";
 import { newTableId, placeInsertedTables, tableTool } from "./table-tools.ts";
 
 const page = (n) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
@@ -17,6 +18,7 @@ const signal = new AbortController().signal;
 function world(t, pages) {
   const tables = new Map();
   const asked = [];
+  const catalogFaults = new Map();
   const env = {
     PAGES: {
       getByName: (id) => ({
@@ -47,7 +49,15 @@ function world(t, pages) {
     // Every Page is ada's, in no Project.
     CATALOGS: {
       getByName: () => ({
-        fetch: async () => Response.json({ ok: true, complete: true, space_id: null }),
+        fetch: async (request) => {
+          const path = new URL(request.url).pathname;
+          const fault = catalogFaults.get(path);
+          if (fault) {
+            catalogFaults.delete(path);
+            return Response.json({ error: "Down" }, { status: 503 });
+          }
+          return Response.json({ ok: true, complete: true, space_id: null });
+        },
       }),
     },
     TABLES: {
@@ -118,7 +128,7 @@ function world(t, pages) {
       signal,
       options,
     );
-  return { env, tables, asked, tool, make, insert, post };
+  return { env, tables, asked, tool, make, insert, post, catalogFaults };
 }
 
 test("a table's people are its Page's people", async (t) => {
@@ -253,6 +263,50 @@ test("a Page lists its tables, and history names who and can be undone", async (
     assert.equal((await w.tool("ada", "edit_table", { table_id, ...bad })).code, "invalid_table");
 });
 
+test("an idempotent replay of a create whose receipt predates page_id replays for the home Page only", async (t) => {
+  const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
+  const body = {
+    nonce: "legacy-nonce",
+    title: "T",
+    columns: [{ column_id: "name" }],
+    upsert_rows: [{ row_id: "a", cells: { name: "A" } }],
+  };
+  const table_id = await w.make("ada", A, { ...body });
+  assert.ok(table_id.startsWith("tbl_"));
+  const host = w.tables.get(table_id);
+  const [row] = host.ctx.storage.sql.exec("SELECT key, digest FROM receipts").toArray();
+  const legacyDigest = await fingerprint(
+    "/internal/table/create",
+    { nonce: body.nonce, title: body.title, columns: body.columns, upsert_rows: body.upsert_rows },
+    { principal: "ada" },
+  );
+  host.ctx.storage.sql.exec("UPDATE receipts SET digest = ? WHERE key = ?", legacyDigest, row.key);
+  const again = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(again.status, 200);
+  assert.equal(again.table_id, table_id);
+  const elsewhere = await w.tool("ada", "edit_table", { page_id: B, ...body });
+  assert.equal(elsewhere.status, 409);
+  assert.equal(elsewhere.code, "nonce_conflict");
+});
+
+test("a retried create naming another Page is refused while the first one is unfinished", async (t) => {
+  const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
+  const body = {
+    nonce: "stuck-nonce",
+    title: "T",
+    columns: [{ column_id: "name" }],
+    upsert_rows: [{ row_id: "a", cells: { name: "A" } }],
+  };
+  w.catalogFaults.set("/internal/table-slot", "503");
+  const stuck = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(stuck.status, 503);
+  const cross = await w.tool("ada", "edit_table", { page_id: B, ...body });
+  assert.equal(cross.status, 409);
+  assert.equal(cross.code, "nonce_conflict");
+  const same = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(same.status, 200);
+});
+
 test("a create replay on another Page gets a conflict, not a placement", async (t) => {
   const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
   const body = {
@@ -269,6 +323,7 @@ test("a create replay on another Page gets a conflict, not a placement", async (
   const replay = await w.tool("ada", "edit_table", { page_id: B, ...body });
   assert.equal(replay.status, 409);
   assert.equal(replay.code, "nonce_conflict");
+  assert.equal(w.tables.get(first.table_id).store.isOn(B), false);
 });
 
 test("a tab gets the table and each change, and nothing once its lease is over", async (t) => {
@@ -313,4 +368,18 @@ test("a tab gets the table and each change, and nothing once its lease is over",
     w.env,
   );
   assert.equal(nobody.status, 401);
+  const xorigin = await worker.fetch(
+    new Request(`https://pages.invalid/api/tables/${table_id}/live`, {
+      headers: { upgrade: "websocket", origin: "https://example.com" },
+    }),
+    w.env,
+  );
+  assert.equal(xorigin.status, 403);
+  const agent = await worker.fetch(
+    new Request(`https://pages.invalid/api/tables/${table_id}/live`, {
+      headers: { upgrade: "websocket", authorization: "Bearer pages_test_token" },
+    }),
+    w.env,
+  );
+  assert.equal(agent.status, 403);
 });

@@ -492,12 +492,29 @@ export class LiveTable {
     if (!receipt) throw new HttpError(400, "nonce is required", "invalid_nonce");
     const life = this.store.life();
     if (life.name === "live") {
-      const answered = this.store.receipt(receipt);
-      if (answered) {
-        await this.#show(request, pageId);
-        return this.#answer(answered);
+      let answered: Committed | undefined;
+      try {
+        answered = this.store.receipt(receipt);
+      } catch (error) {
+        if (!(error instanceof TableRefusal)) throw error;
       }
-      throw new HttpError(409, "That table exists already", "nonce_conflict");
+      if (!answered) {
+        // Receipts written before page_id joined the digest replay only for
+        // the Page the table belongs to, never for somewhere new.
+        let legacy: Committed | undefined;
+        const legacyReceipt = await this.#receipt(request, sent, page.actor);
+        if (legacyReceipt) {
+          try {
+            legacy = this.store.receipt(legacyReceipt);
+          } catch (error) {
+            if (!(error instanceof TableRefusal)) throw error;
+          }
+        }
+        if (legacy && pageId === this.store.home) return this.#answer(legacy);
+        throw new HttpError(409, "That table exists already", "nonce_conflict");
+      }
+      await this.#show(request, pageId);
+      return this.#answer(answered);
     }
     if (life.name === "deleted" || (life.name === "releasing" && life.gone))
       throw new HttpError(
@@ -519,6 +536,8 @@ export class LiveTable {
 
     // A create sent again goes on where the first one began.
     const { name: _name, ...begun } = life;
+    if ("page_id" in begun && begun.page_id !== args.page_id)
+      throw new HttpError(409, "That nonce was used for a different Page", "nonce_conflict");
     const belongs = "page_id" in begun ? (begun as TableHome) : await this.#homeFor(request, page);
     const home =
       belongs.page_id === page.page_id ? page : await this.#ask(request, belongs.page_id);
