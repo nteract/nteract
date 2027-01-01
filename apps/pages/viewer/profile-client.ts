@@ -95,6 +95,8 @@ export class ProfileClient {
   private readonly profiles = new Map<string, LiveProfile>();
   private readonly subjects = new Map<string, string>();
   private readonly pageSubjectKeys = new Map<string, Set<string>>();
+  private readonly pageSubjects = new Map<string, Record<string, unknown>>();
+  private readonly pageAgents = new Map<string, Record<string, unknown>>();
   private readonly listeners = new Set<() => void>();
   private generation = 0;
   private dbPromise: Promise<IDBDatabase | null> | null = null;
@@ -349,12 +351,33 @@ export class ProfileClient {
       return false;
     }
     if (this.generation !== gen || !isRecord(body)) return false;
-    await this.merge(
+    this.pageSubjects.set(pageId, isRecord(body.subjects) ? body.subjects : {});
+    this.pageAgents.set(pageId, isRecord(body.agentProfiles) ? body.agentProfiles : {});
+    const merged = await this.merge(
       isRecord(body.subjects) ? body.subjects : null,
       isRecord(body.profiles) ? body.profiles : null,
       pageId,
     );
+    if (!merged) this.notify();
     return true;
+  }
+
+  /** Latest per-Page authorized subjects & agent profiles (replaced on each fetch). */
+  pageSnapshot(pageId: string): {
+    subjects: Record<string, unknown> | undefined;
+    agents: Record<string, unknown> | undefined;
+    generation: number;
+  } {
+    return {
+      subjects: this.pageSubjects.get(pageId),
+      agents: this.pageAgents.get(pageId),
+      generation: this.generation,
+    };
+  }
+
+  /** Lookup a cached profile by its 32-hex subjectKey. */
+  profileByKey(key: string): LiveProfile | null {
+    return this.profiles.get(key) ?? null;
   }
 
   /**
@@ -367,6 +390,8 @@ export class ProfileClient {
     this.profiles.clear();
     this.subjects.clear();
     this.pageSubjectKeys.clear();
+    this.pageSubjects.clear();
+    this.pageAgents.clear();
     this.hydrated = null;
     this.notify();
 

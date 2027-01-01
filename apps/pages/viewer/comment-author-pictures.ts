@@ -10,7 +10,7 @@ import {
 import { ProfileClient, type ProfileResolver } from "./profile-client.ts";
 import { isUnansweredFailure, request } from "./request.ts";
 
-const sharedProfileClient = new ProfileClient();
+export const sharedProfileClient = new ProfileClient();
 
 /**
  * Clears all cached live profiles in memory and IndexedDB. Call on sign-out or

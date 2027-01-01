@@ -9,6 +9,7 @@ import type { Leaf, Node } from "wordgard/doc";
 import { LineBreak } from "wordgard/types";
 import { FootnoteRef } from "./footnote-ref.ts";
 import { InlineIcon } from "./icon-nodes.ts";
+import { isMentionComponent } from "./component-catalog.ts";
 import { InlineComponent, parseComponentParam } from "./component-nodes.ts";
 import { InlineMath } from "./math-nodes.ts";
 import { Code, Emphasis, PagesHighlight, PagesImage, PagesLink, Strong } from "./wordgard-doc.ts";
@@ -331,7 +332,8 @@ function measureCell(
       hasNonTextInline = true;
       nonEmpty = true;
       const name = parseComponentParam((child as Leaf).param)?.name;
-      const componentW = fontSizePx * (name === "Sparkline" ? 5.2 : 3);
+      const componentW =
+        fontSizePx * (name === "Sparkline" ? 5.2 : name && isMentionComponent(name) ? 7 : 3);
       currentLinePx += componentW;
       currentTokenPx += componentW;
       currentHardTokenPx += componentW;

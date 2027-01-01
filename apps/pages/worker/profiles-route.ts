@@ -5,6 +5,7 @@
  * against the unified `pages_profiles` D1 read replica and returns only entries
  * whose `version` exceeds the caller's `known` map. */
 import { isMap } from "../model/view-record.ts";
+import { lookupAgentProfiles, type RegisteredAgentLookup } from "./agent-profiles-store.ts";
 import { HttpError, authenticate, json, logFailure } from "./auth.ts";
 import { forwarded } from "./gateway-forward.ts";
 import { BodyTooLargeError, readBoundedText } from "./http-safety.ts";
@@ -27,6 +28,7 @@ export interface PageProfileEntry {
 export interface PageProfilesResponse {
   subjects: Record<string, string>;
   profiles: Record<string, PageProfileEntry>;
+  agentProfiles?: Record<string, RegisteredAgentLookup>;
 }
 
 const MAX_BODY_BYTES = 8 * 1024;
@@ -138,10 +140,26 @@ export async function handlePageProfiles(
     allKeys.push(agentKeys[i]);
   }
 
+  const rawAgentProfiles = admittedBody.agentProfiles ?? [];
+  if (
+    !Array.isArray(rawAgentProfiles) ||
+    !rawAgentProfiles.every(
+      (item): item is { principal: string; slug: string } =>
+        isMap(item) && typeof item.principal === "string" && typeof item.slug === "string",
+    )
+  ) {
+    throw new HttpError(502, "Invalid author list from the Page host");
+  }
+  const agentPairs = rawAgentProfiles.slice(0, 50);
+
   const profiles: Record<string, PageProfileEntry> = {};
-  if (allKeys.length > 0 && env.DB) {
+  let agentProfiles: Record<string, RegisteredAgentLookup> | undefined;
+  if (env.DB) {
     try {
-      const found = await readProfilesByKeys(env.DB, allKeys, { knownVersions });
+      const [found, foundAgents] = await Promise.all([
+        allKeys.length > 0 ? readProfilesByKeys(env.DB, allKeys, { knownVersions }) : new Map(),
+        agentPairs.length > 0 ? lookupAgentProfiles(env.DB, agentPairs) : new Map(),
+      ]);
       for (const [key, stored] of found) {
         profiles[key] = {
           displayName: stored.displayName,
@@ -149,10 +167,17 @@ export async function handlePageProfiles(
           version: stored.version,
         };
       }
+      if (foundAgents.size > 0) {
+        agentProfiles = Object.fromEntries(foundAgents);
+      }
     } catch (error) {
       logFailure(error, "pages_profiles_read");
     }
   }
 
-  return json({ subjects, profiles } satisfies PageProfilesResponse);
+  return json({
+    subjects,
+    profiles,
+    ...(agentProfiles && { agentProfiles }),
+  } satisfies PageProfilesResponse);
 }

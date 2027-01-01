@@ -1,5 +1,5 @@
 use crate::footer_thrift::precheck_parquet_buffer;
-use crate::page_sizes::{admit_pages, Refusal, Scope};
+use crate::page_sizes::{Load, Refusal, Scope};
 use arrow::array::{
     Array, BinaryArray, BinaryViewArray, BooleanArray, Float64Array, Int32Array, Int64Array,
     LargeBinaryArray, LargeListArray, LargeStringArray, ListArray, StringArray, StringViewArray,
@@ -19,7 +19,9 @@ use nteract_predicate::{
     arrow_ipc_column_hints_with_row_count as predicate_arrow_ipc_column_hints_with_row_count,
     parquet_column_hints as predicate_parquet_column_hints,
 };
-use parquet::arrow::arrow_reader::ParquetRecordBatchReaderBuilder;
+use parquet::arrow::arrow_reader::{
+    ArrowReaderMetadata, ArrowReaderOptions, ParquetRecordBatchReaderBuilder,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::io::Cursor;
@@ -769,7 +771,7 @@ pub(crate) fn collect_file_batches_into(
     Ok(batches)
 }
 
-/// Most rows per decoded Parquet batch on the bounded file path. `admit_pages`
+/// Most rows per decoded Parquet batch on the bounded file path. `Load::admit`
 /// lowers it for a file whose dictionary values are wide.
 ///
 /// The retained-memory check runs between batches, so one batch is the most
@@ -893,34 +895,39 @@ pub(crate) fn bounded_parquet_batches(
 ) -> Result<(Arc<arrow::datatypes::Schema>, Vec<RecordBatch>), String> {
     precheck_parquet_buffer(parquet_bytes)?;
     let bytes = bytes::Bytes::copy_from_slice(parquet_bytes);
-    let builder =
-        ParquetRecordBatchReaderBuilder::try_new(bytes.clone()).map_err(|e| e.to_string())?;
-    let schema = builder.schema().clone();
-    let metadata = builder.metadata().clone();
-    let rows = admit_parquet_footer(&schema, &metadata, limits)?;
-    let batch_rows = admit_pages(
-        &Arc::new(bytes),
-        &metadata,
-        0..metadata.num_row_groups(),
-        Scope::Whole,
-        limits,
-        &FileUsage::default(),
-    )
-    .map_err(Refusal::into_message)?;
-    let reader = builder
-        .with_batch_size(batch_rows)
-        .build()
+    let arrow = ArrowReaderMetadata::load(&bytes, ArrowReaderOptions::default())
         .map_err(|e| e.to_string())?;
-    let batches = collect_file_batches(reader, limits)?;
-    if batches
-        .iter()
-        .map(|batch| batch.num_rows() as u64)
-        .sum::<u64>()
-        != rows
-    {
+    let (schema, metadata) = (arrow.schema(), arrow.metadata());
+    let rows = admit_parquet_footer(schema, metadata, limits)?;
+    let reader = Arc::new(bytes.clone());
+    let mut usage = FileUsage::default();
+    let mut batches = Vec::new();
+    let mut start = 0;
+    // Groups are admitted as they are reached, when the memory left is what
+    // the earlier ones really left. Small ones go together, to fill a batch.
+    while start < metadata.num_row_groups() {
+        let load = Load {
+            metadata,
+            schema,
+            scope: Scope::Whole,
+            limits,
+            usage: &usage,
+        };
+        let plan = load
+            .admit(&reader, start..metadata.num_row_groups())
+            .map_err(Refusal::into_message)?;
+        let run = ParquetRecordBatchReaderBuilder::new_with_metadata(bytes.clone(), arrow.clone())
+            .with_row_groups(plan.groups.clone().collect())
+            .with_batch_size(plan.batch_rows)
+            .build()
+            .map_err(|e| e.to_string())?;
+        batches.extend(collect_file_batches_into(run, limits, &mut usage)?);
+        start = plan.groups.end;
+    }
+    if usage.rows != rows {
         return Err("Parquet row count does not match its metadata".to_string());
     }
-    Ok((schema, batches))
+    Ok((schema.clone(), batches))
 }
 
 /// Inspect IPC framing and batch lengths without decoding any array buffers.

@@ -2,7 +2,7 @@
 // here projects stored content only; it never makes that content admissible.
 import * as A from "@automerge/automerge/slim";
 import { codeTextUnmarked, historicalText, markerParents } from "./richtext-format.ts";
-import { PLAIN_FORMAT, plainCommentText } from "./comment-text.ts";
+import { PLAIN_FORMAT, commentDraftText, plainCommentText } from "./comment-text.ts";
 import { nativeReadSpans, readChildren, readKind, readMarkdown } from "./native-read.ts";
 import {
   DATA_LEAVES,
@@ -269,6 +269,23 @@ export function commentBodyProjection(
       content_error: "rich_text_unavailable",
     };
   }
+}
+
+/**
+ * Readable plain text for an inbox preview or opening line: turns rich-text
+ * inline mention embeds into `@user` / `@slug` before truncation so embed
+ * previews don't show raw `<User id="user:..." />` tags. Plain-format comments
+ * stay literal as authored.
+ */
+export function commentPreviewText(message: A.Doc<unknown> | Record<string, unknown>): string {
+  try {
+    const spans = A.spans(message, ["richText"]);
+    const text = commentDraftText(spans);
+    if (text.trim()) return text;
+  } catch {
+    // Fall back to the canonical projection for legacy or unreadable messages.
+  }
+  return commentBodyProjection(message).body;
 }
 
 // JSON values omit marks and table marker attributes; change feeds need spans.
