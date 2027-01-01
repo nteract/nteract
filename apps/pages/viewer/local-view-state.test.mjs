@@ -132,3 +132,12 @@ test("reader selections survive host edits, deletes and resubscription until Res
   assert.equal(docs.at(-1), host.value);
   again.unsubscribe();
 });
+
+test("writing a new generation drops the previous local value for that view", () => {
+  const before = applyLocalPatch({}, undefined, controlsMeta, { threshold: 0.7, region: "West" });
+  const revised = { ...controlsMeta, state_since: { threshold: 2 } };
+  assert.deepEqual(applyLocalPatch(before, undefined, revised, { threshold: 0.9 }), {
+    [viewStateKey("controls", "root", "threshold", 2)]: "0.9",
+    [channelStateKey("region")]: '"West"',
+  });
+});

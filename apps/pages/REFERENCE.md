@@ -2566,6 +2566,10 @@ changed. A reader's selections stay in place until they use Reset on the
 control view or reload the Page. Reset follows the latest saved values,
 including changes made while the reader was exploring. If a channel is unset,
 each view uses its own default and inline components show no value.
+
+The tab checks selections against the types declared by mounted views.
+If a newly loaded view cannot display a selection, it explains why that
+selection was reset. Other selections stay in place.
 `host.getContext().canSave` reports whether the reader can save to the Page.
 Other keys stay in the frame. `send()` warns once and delivers nothing.
 

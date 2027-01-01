@@ -382,7 +382,7 @@ export function mount(
   localBadge.className = "pages-view-local-badge";
   localBadge.setAttribute("data-editor-chrome", "");
   localBadge.setAttribute("role", "status");
-  localBadge.title = "Your changes stay in this tab. Reset returns to the latest saved values.";
+  localBadge.title = "These values reflect your selections in this tab.";
   localBadge.textContent = "This tab only";
   localBadge.hidden = true;
   if (!card) header.append(localBadge);
@@ -426,6 +426,11 @@ export function mount(
         })
       : null;
   if (wideToggle) actions.append(wideToggle.button);
+  const localNotice = doc.createElement("p");
+  localNotice.setAttribute("role", "status");
+  localNotice.setAttribute("data-editor-chrome", "");
+  localNotice.className = "sr-only";
+  if (localViewState && !card) root.append(localNotice);
   const message = root.appendChild(doc.createElement("p"));
   // A pointer selection in the status line belongs to the browser, including Copy.
   message.tabIndex = -1;
@@ -920,6 +925,8 @@ export function mount(
                             "abort",
                             () => {
                               stateSub?.unsubscribe();
+                              localNotice.textContent = "";
+                              localNotice.className = "sr-only";
                               stateBridge?.flush();
                               stateBridge?.close();
                               if (onPageHide)
@@ -944,8 +951,21 @@ export function mount(
                             !card;
                           const activeStateDoc$ =
                             !saveViewState && localViewState ? localViewState.doc$ : stateDoc$;
-                          if (hasPersistence && localViewState && !saveViewState && !card) {
-                            trackLocalView(localViewState, viewMeta, controller.signal);
+                          // An untyped control can send a value before a typed
+                          // consumer scrolls into view. Explain the correction
+                          // at that consumer until the next local selection.
+                          const corrected =
+                            hasPersistence &&
+                            localViewState &&
+                            !saveViewState &&
+                            !card &&
+                            trackLocalView(localViewState, viewMeta, controller.signal)
+                              ? localViewState.currentOverlay()
+                              : null;
+                          if (corrected) {
+                            localNotice.className = "pages-chart-message";
+                            localNotice.textContent =
+                              "A selection was reset because this view can’t display it.";
                           }
                           let latestStateDoc: ViewStateDocShape | undefined;
                           if (hasPersistence && activeStateDoc$) {
@@ -1105,6 +1125,10 @@ export function mount(
                                 localViewState.currentOverlay(),
                                 viewMeta,
                               );
+                              if (corrected !== localViewState.currentOverlay()) {
+                                localNotice.className = "sr-only";
+                                localNotice.textContent = "";
+                              }
                               localBadge.hidden = !status.any;
                               resetStateButton.title =
                                 "Discard your local changes and return to the Page's saved state";
@@ -1145,7 +1169,11 @@ export function mount(
                                     if (localViewState) {
                                       const focused = doc.activeElement === resetStateButton;
                                       clearLocalView(localViewState, viewMeta);
-                                      if (focused) maximize.focus({ preventScroll: true });
+                                      localNotice.textContent = "Back to the Page’s saved values.";
+                                      if (focused)
+                                        (maximize.hidden ? message : maximize).focus({
+                                          preventScroll: true,
+                                        });
                                     }
                                   }
                                 : null;

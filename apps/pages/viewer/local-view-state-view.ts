@@ -40,13 +40,17 @@ export function applyLocalPatch(
   linkedViews: Iterable<ViewStateMeta> = [viewMeta],
 ): LocalOverlayMap {
   try {
-    const { sets } = prepareStateMutation(
+    const { sets, deletes } = prepareStateMutation(
       mergeHostAndOverlay(hostDoc, overlay),
       { view_id: viewMeta.view_id, patch },
       viewMeta,
       (name) => channelTypeRules(linkedViews, name),
     );
-    return Object.keys(sets).length ? Object.freeze({ ...overlay, ...sets }) : overlay;
+    if (!Object.keys(sets).length) return overlay;
+    const next = { ...overlay, ...sets };
+    // The shared validator prunes obsolete generations for this view.
+    for (const key of deletes) delete next[key];
+    return Object.freeze(next);
   } catch {
     return overlay;
   }
@@ -56,7 +60,7 @@ export function applyLocalPatch(
  * Drop only selections the newly mounted view cannot display. */
 export function trackLocalView(local: LocalViewState, view: ViewStateMeta, signal: AbortSignal) {
   local.track(view, signal);
-  local.update((overlay) => {
+  return local.update((overlay) => {
     if (!Object.keys(overlay).length) return overlay;
     const { channels } = readViewLiveState({ seq: 0, values: overlay }, view);
     let next: Record<string, string> | undefined;

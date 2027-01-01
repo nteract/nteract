@@ -1732,6 +1732,7 @@ test("viewer tab-local overlay links views across channels, shows This tab only,
   assert.equal(controlsReset.hidden, true);
   assert.equal(tallyBadge.hidden, true);
 
+  assert.match(controls.root.textContent, /Back to the Page’s saved values/);
   // Only the consumer declares a type. The writer must roll back an invalid input.
   controls.calls.mounts[0].options.onStateSave({ region: 5 });
   assert.deepEqual(controls.calls.state.at(-1), { region: "North" });
@@ -1753,4 +1754,37 @@ test("viewer tab-local overlay links views across channels, shows This tab only,
   assert.deepEqual(tally.calls.state.at(-1), { region: "West" });
   assert.equal(controlsBadge.hidden, true);
   assert.equal(tallyBadge.hidden, true);
+});
+
+test("a late typed chart explains a rejected selection until the next local change", async (t) => {
+  const localViewState = createLocalViewState(new BehaviorSubject(undefined));
+  const writer = mountModuleView(t, {
+    fields: {
+      view_id: "controls",
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region" },
+      },
+    },
+    localViewState,
+  });
+  await until(() => writer.calls.mounts.length === 1, "writer never mounted");
+  const save = writer.calls.mounts[0].options.onStateSave;
+  save({ region: 5 });
+  const chart = mountModuleView(t, {
+    fields: {
+      view_id: "chart",
+      state: { region: "All" },
+      persistence: {
+        region: { scope: "channel", name: "region", type: "string", mode: "read" },
+      },
+    },
+    localViewState,
+  });
+  await until(() => chart.calls.mounts.length === 1, "chart never mounted");
+  assert.match(chart.root.textContent, /selection was reset/);
+  assert.deepEqual(writer.calls.state.at(-1), { region: "All" });
+  save({ region: "East" });
+  assert.doesNotMatch(chart.root.textContent, /selection was reset/);
+  assert.deepEqual(chart.calls.state.at(-1), { region: "East" });
 });
