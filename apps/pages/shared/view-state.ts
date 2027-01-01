@@ -574,20 +574,34 @@ export function prepareStateMutation(
     }
 
     let patchBytes = 0;
-    const patchedFlatKeys = new Set<string>();
-    for (const [key, value] of patchEntries) {
+    const writableRule = (key: string) => {
       const rule = Object.hasOwn(viewMeta.persistence, key) ? viewMeta.persistence[key] : undefined;
-      if (!rule)
+      if (!rule) {
+        // Persistence is bounded at admission. Only expose key names, never
+        // the current values or a read-only channel as a suggested target.
+        const keys = Object.keys(viewMeta.persistence).filter((name) => {
+          const candidate = viewMeta.persistence[name];
+          return candidate.scope === "shared" || candidate.mode !== "read";
+        });
+        const hint = keys.length
+          ? `With view_id, use these keys in patch or reset: ${JSON.stringify(keys)}.`
+          : "This view has no writable persistence keys.";
         fail(
           "invalid_state",
-          `Key "${key}" is not declared in persistence for view "${request.view_id}".`,
+          `Key "${key}" is not declared in persistence for view "${request.view_id}". ${hint}`,
         );
+      }
       if (rule.scope === "channel" && rule.mode === "read")
         fail(
           "state_read_only",
           `Key "${key}" on view "${request.view_id}" is a read-only channel link.`,
           403,
         );
+      return rule;
+    };
+    const patchedFlatKeys = new Set<string>();
+    for (const [key, value] of patchEntries) {
+      const rule = writableRule(key);
       const flatKey =
         rule.scope === "channel"
           ? channelStateKey(rule.name, 1)
@@ -622,18 +636,7 @@ export function prepareStateMutation(
     }
 
     for (const key of resetKeys) {
-      const rule = Object.hasOwn(viewMeta.persistence, key) ? viewMeta.persistence[key] : undefined;
-      if (!rule)
-        fail(
-          "invalid_state",
-          `Key "${key}" is not declared in persistence for view "${request.view_id}".`,
-        );
-      if (rule.scope === "channel" && rule.mode === "read")
-        fail(
-          "state_read_only",
-          `Key "${key}" on view "${request.view_id}" is a read-only channel link.`,
-          403,
-        );
+      const rule = writableRule(key);
       const flatKey =
         rule.scope === "channel"
           ? channelStateKey(rule.name, 1)
