@@ -14,6 +14,7 @@ import urllib.parse
 import urllib.request
 from collections.abc import Generator
 from contextlib import ExitStack, contextmanager
+from datetime import timedelta
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
@@ -257,12 +258,40 @@ def _clear_identity_env(monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.delenv(var, raising=False)
 
 
+def test_pages_mcp_v1_session_uses_timedelta(monkeypatch: pytest.MonkeyPatch) -> None:
+    _install_fake_mcp_modules(monkeypatch)
+    sdk = sys.modules["mcp"]
+    monkeypatch.delattr(sdk, "Client")
+
+    class Session:
+        def __init__(
+            self, reader: Any, writer: Any, *, read_timeout_seconds: timedelta, client_info: Any
+        ) -> None:
+            assert read_timeout_seconds == timedelta(seconds=2.5)
+
+        async def initialize(self) -> Any:
+            return SimpleNamespace(instructions="v1 ready")
+
+        async def list_tools(self, cursor: str | None = None) -> Any:
+            return SimpleNamespace(tools=[])
+
+    monkeypatch.setattr(sdk, "ClientSession", Session, raising=False)
+    monkeypatch.setitem(sys.modules, "mcp.types", sdk)
+    monkeypatch.setitem(
+        sys.modules, "mcp.client.stdio", SimpleNamespace(stdio_client=lambda params: (None, None))
+    )
+    with ExitStack() as stack:
+        client = PagesMCP(stack, origin="http://127.0.0.1:43210", read_timeout_seconds=2.5)
+        assert client.instructions == "v1 ready"
+
+
 def test_pages_mcp_client_contract_and_result_parsing(monkeypatch: pytest.MonkeyPatch) -> None:
     _clear_identity_env(monkeypatch)
     captured = _install_fake_mcp_modules(monkeypatch)
 
     with ExitStack() as stack:
-        client = PagesMCP(stack, origin="http://127.0.0.1:43210/")
+        client = PagesMCP(stack, origin="http://127.0.0.1:43210/", read_timeout_seconds=2.5)
+        assert captured["timeout"] == 2.5
         assert captured["params"].command == str(default_local_mcp_bridge())
         assert captured["params"].env["PAGES_ORIGIN"] == "http://127.0.0.1:43210"
         assert set(client.tools) == {"read_page", "edit_page"}

@@ -209,16 +209,20 @@ class PagesMCP:
             )
             greeting = self.client
         else:
-            from mcp import ClientSession
             from mcp.client.stdio import stdio_client
             from mcp.types import Implementation
 
+            # Only SDK v1 uses this path. Its ClientSession takes a timedelta,
+            # unlike the same-named class in v2, where we use Client above.
+            session_cls = getattr(_mcp, "ClientSession", None)
+            if session_cls is None:
+                raise ImportError("The installed mcp SDK exposes neither Client nor ClientSession")
             read_stream, write_stream = stack.enter_context(
                 self.portal.wrap_async_context_manager(stdio_client(server_params))
             )
             self.client = stack.enter_context(
                 self.portal.wrap_async_context_manager(
-                    ClientSession(
+                    session_cls(
                         read_stream,
                         write_stream,
                         read_timeout_seconds=timedelta(seconds=read_timeout_seconds),
