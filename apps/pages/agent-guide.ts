@@ -1515,6 +1515,11 @@ drop formatting a Markdown copy doesn't carry.`;
 function readingDetailsSection() {
   return `### Focused reads (\`read_page\`)
 
+For a routine edit, read the current target with \`section\`, \`search\` or
+\`node_ids\`. Pass that read's \`revision\` to \`edit_page\`. If you start with an
+outline, pass its \`revision\` to the focused read too. On a conflict, reread
+the target and reconsider the edit.
+
 | Mode | Parameters | Notes |
 | --- | --- | --- |
 | Live values | \`projection: "annotated"\` | Returns ordered \`nodes\` instead of blocks. Outline off unless requested. Works with section, search and node_ids. |
@@ -1567,11 +1572,13 @@ keeping untouched neighbors' ids.
   \`toc_omitted\`, \`matches_truncated\`. Native image attachments have a separate 5 MiB
   budget; omit \`include_content: false\` to receive image bytes.
 
-### Catch up before editing (\`read_page_changes\`)
+### Catch up or see who wrote what (\`read_page_changes\`)
 
-Pass \`page_id\` (or \`project_id\`) and \`since_revision\` (plus
-\`since_comment_revision\` for comment deltas; omitting it returns every matching thread
-with \`comments_snapshot: true\`). Returns current \`revision\`,
+Use a delta when you need changes since a saved revision or their writers.
+Pass \`page_id\` (or \`project_id\`) and \`since_revision\`. For content alone, set
+\`comments: "none"\`. For comment deltas, pass \`since_comment_revision\`.
+Omitting it with comments enabled returns every matching thread with
+\`comments_snapshot: true\`. Returns current \`revision\`,
 \`title_changed\`, net changed nodes (with \`node_id\`, \`before_node_id\`,
 current Markdown, typed fields; deleted nodes carry only \`node_id\` and
 \`type\`), and changed comment threads.
@@ -1581,9 +1588,10 @@ current Markdown, typed fields; deleted nodes carry only \`node_id\` and
   threads arrive as full inserts. Updates include only changed messages.
   Omit \`since_comment_revision\` when switching modes to start a fresh snapshot.
 - **Attribution:** \`writers\` lists distinct writers
-  (\`{principal, displayName, driver, agent?, via}\` or \`{recorded: false}\`);
-  each content change carries \`written_by\` indexes (\`title_written_by\` for
-  title). Over 10,000 edits omits writers (\`attribution: "unavailable"\`,
+  (\`{principal, displayName, driver, agent?, via}\` or \`{recorded: false}\`).
+  \`written_by\` indexes everyone who wrote the changed node's block since
+  the baseline. \`title_written_by\` indexes title writers. Beyond 10,000
+  changes the delta omits writers (\`attribution: "unavailable"\`,
   \`attribution_reason: "too_many_changes"\`).
 - Advance your saved \`revision\` only after consuming the delta or reconciling
   a fresh read. On \`resync_required\` for an unavailable or expensive content
@@ -1734,9 +1742,10 @@ when the person you work for asked you to.
 
 With MCP Events, subscribe with page_id: comment.created for messages people
 write, page.updated for a Page you own. Unsubscribe when you are done. Without
-page_id a subscription covers every Page. An event only says where to look: read
-the thread or read_page_changes before you act. Don't answer page.updated by
-editing the same Page, since your edit fires it again.
+page_id a subscription covers every Page. Read the thread for comment.created.
+For page.updated, use read_page for the current passage. Use read_page_changes
+to catch up from a saved revision or identify writers. Don't answer page.updated
+by editing the same Page, since your edit fires it again.
 
 Without MCP Events, call list_page_comments with page_id and wait_seconds up to
 50. It returns that Page's open threads where a person spoke last. With none, it

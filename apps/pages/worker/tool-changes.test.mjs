@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { createPageData, initializePage, applyPageOperation } from "../model/page.ts";
+import { ATTRIBUTION_MAX_OPS } from "../model/read-changes.ts";
+import { comment, newCommentsDoc } from "../model/comments-test-support.mjs";
+import { textPath } from "../model/richtext-format.ts";
 import { richFromSource } from "../model/richtext-test-support.mjs";
 import { readChangesTool } from "./tool-changes.ts";
 import { nodeAddresses } from "../model/addresses.ts";
@@ -33,6 +36,148 @@ async function fixture(t) {
   t.after(() => A.free(doc));
   return { doc, base, id, revisions };
 }
+
+// Ask for attribution as the host does, and check both sides of the
+// boundary. No change bytes should cross WASM and no writers should be read.
+async function withoutHistory(t, doc, args, options) {
+  const bytes = t.mock.method(A.getBackend(doc), "getChanges");
+  const writers = t.mock.fn();
+  const result = await readChangesTool(doc, args, { ...options, writers });
+  assert.equal(bytes.mock.callCount(), 0);
+  assert.equal(writers.mock.callCount(), 0);
+  bytes.mock.restore();
+  return result;
+}
+
+test("current heads and reverted edits keep empty block attribution, including comment deltas", async (t) => {
+  const { doc, id, base, revisions } = await fixture(t);
+  const since_revision = await revisions.handle("page", A.getHeads(doc));
+  const initial = newCommentsDoc();
+  const since_comment_revision = await revisions.handle("comments", A.getHeads(initial));
+  const { comments } = comment(doc, initial, {
+    block_id: id,
+    selected_text: "Keep this.",
+    body: "Discuss",
+  });
+  t.after(() => A.free(comments));
+  const inserted = A.change(A.clone(doc), (draft) => {
+    A.splice(draft, textPath(id), 1, 0, "temp");
+    draft.title = "Temporary";
+  });
+  const reverted = A.change(inserted, (draft) => {
+    A.splice(draft, textPath(id), 1, 4);
+    draft.title = doc.title;
+  });
+  t.after(() => A.free(reverted));
+  for (const current of [doc, reverted]) {
+    const metadata = t.mock.method(A.getBackend(current), "getChangesMeta");
+    const { status, body } = await withoutHistory(
+      t,
+      current,
+      { since_revision, since_comment_revision },
+      { revisions, commentsDoc: comments },
+    );
+    assert.equal(status, 200);
+    assert.equal(metadata.mock.callCount(), 0);
+    assert.deepEqual(body.changes, []);
+    assert.equal(body.title_changed, false);
+    assert.equal(body.attribution, "block");
+    assert.deepEqual(body.writers, []);
+    assert.equal(body.comments.length, 1);
+    assert.deepEqual(await revisions.heads("page", body.revision), A.getHeads(current));
+  }
+  const unknown = await revisions.handle("comments", ["f".repeat(64)]);
+  const refused = await withoutHistory(
+    t,
+    doc,
+    { since_revision: base, since_comment_revision: unknown },
+    { revisions, commentsDoc: comments },
+  );
+  assert.equal(refused.status, 409);
+  assert.equal(refused.body.code, "resync_required");
+  assert.equal(refused.body.changes, undefined);
+});
+
+test("the attribution operation budget counts deletes, applies only to reportable deltas and resets at a new baseline", async (t) => {
+  const { doc, id, revisions } = await fixture(t);
+  const since_revision = await revisions.handle("page", A.getHeads(doc));
+  const width = ATTRIBUTION_MAX_OPS / 2;
+  const inserted = A.change(A.clone(doc), (draft) =>
+    A.splice(draft, textPath(id), 1, 0, "x".repeat(width)),
+  );
+  const atLimit = A.change(inserted, (draft) => {
+    A.splice(draft, textPath(id), 1, width - 1);
+    draft.counter = 1;
+  });
+  const at = await readChangesTool(
+    atLimit,
+    { since_revision },
+    { revisions, writers: async () => () => null },
+  );
+  assert.equal(at.status, 200);
+  assert.deepEqual(at.body.changes[0].written_by, [0]);
+  const extra = A.change(atLimit, (draft) => A.splice(draft, textPath(id), 1, 1));
+  const empty = await withoutHistory(t, extra, { since_revision }, { revisions });
+  assert.equal(empty.status, 200);
+  assert.deepEqual(empty.body.writers, []);
+  const live = A.change(extra, (draft) => {
+    draft.title = "New";
+  });
+  t.after(() => A.free(live));
+  const { status, body } = await withoutHistory(t, live, { since_revision }, { revisions });
+  assert.equal(status, 409);
+  assert.equal(body.code, "resync_required");
+  assert.match(body.error, /attribution operation limit/);
+  assert.match(body.error, /Do not retry the same since_revision/);
+  assert.equal(body.title, undefined);
+  assert.equal(body.changes, undefined);
+  assert.equal(body.writers, undefined);
+  assert.deepEqual(await revisions.heads("page", body.revision), A.getHeads(live));
+  const writer = { principal: "person", via: "sync" };
+  const writers = t.mock.fn(async () => () => writer);
+  const recent = await readChangesTool(
+    live,
+    { since_revision: empty.body.revision },
+    { revisions, writers },
+  );
+  assert.equal(recent.status, 200);
+  assert.equal(recent.body.title, "New");
+  assert.deepEqual(recent.body.title_written_by, [0]);
+  assert.deepEqual(recent.body.writers, [writer]);
+  assert.equal(writers.mock.calls[0].arguments[0].length, 1);
+});
+
+test("writer lookup keeps canceled writes to a reported block and skips unrelated changes", async (t) => {
+  const { doc, id, revisions } = await fixture(t);
+  const since_revision = await revisions.handle("page", A.getHeads(doc));
+  const first = A.change(A.clone(doc, { actor: "1111" }), (draft) =>
+    A.splice(draft, textPath(id), 1, 0, "a"),
+  );
+  const undone = A.change(first, (draft) => A.splice(draft, textPath(id), 1, 1));
+  const other = A.change(undone, (draft) => {
+    draft.counter = 1;
+  });
+  const live = A.change(A.clone(other, { actor: "2222" }), (draft) => {
+    A.splice(draft, textPath(id), 1, 0, "b");
+    draft.title = "New";
+  });
+  t.after(() => {
+    A.free(other);
+    A.free(live);
+  });
+  const writers = async (changes) => {
+    assert.deepEqual(
+      changes.map((change) => change.actor),
+      ["1111", "1111", "2222"],
+    );
+    return ({ actor }) => ({ principal: actor });
+  };
+  const { status, body } = await readChangesTool(live, { since_revision }, { revisions, writers });
+  assert.equal(status, 200);
+  assert.deepEqual(body.writers, [{ principal: "1111" }, { principal: "2222" }]);
+  assert.deepEqual(body.changes[0].written_by, [0, 1]);
+  assert.deepEqual(body.title_written_by, [1]);
+});
 
 test("active nodes survive an empty delta but never bypass max_bytes or appear on refusals", async (t) => {
   const f = await fixture(t);
@@ -152,7 +297,7 @@ test("scan refusals tell the agent how to reread before advancing its baseline",
     draft.title = "Updated";
   });
   t.after(() => A.free(live));
-  const { status, body } = await readChangesTool(live, { since_revision: base }, { revisions });
+  const { status, body } = await withoutHistory(t, live, { since_revision: base }, { revisions });
   assert.equal(status, 409);
   assert.equal(body.code, "resync_required");
   assert.match(body.error, /historical scan limit/);
@@ -171,11 +316,11 @@ test("the complete change envelope is bounded including revisions and URL reserv
     }),
   );
   t.after(() => A.free(oversized));
-  const rejected = await read(
-    f,
-    { since_revision: f.base, max_bytes: 4096 },
-    f.revisions,
+  const rejected = await withoutHistory(
+    t,
     oversized,
+    { since_revision: f.base, max_bytes: 4096 },
+    { revisions: f.revisions },
   );
   assert.equal(rejected.status, 413);
   assert.equal(rejected.body.code, "changes_budget_exceeded");

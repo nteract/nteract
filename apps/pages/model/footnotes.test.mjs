@@ -101,6 +101,12 @@ test("changing only a note body appears in the agent change feed", async () => {
   assert.deepEqual(projectReadChanges(after, { since_heads: A.getHeads(base) }).changes, [
     { scope: "footnote", change: "updated", note_id: id, markdown: "Revised." },
   ]);
+  const writer = { principal: "editor" };
+  const delta = projectReadChanges(after, { since_heads: A.getHeads(base) }, undefined, {
+    writerOf: () => writer,
+  });
+  assert.deepEqual(delta.writers, [writer]);
+  assert.deepEqual(delta.changes[0].written_by, [0]);
 });
 
 test("a replaced note body compares against the referenced text at the baseline", async () => {
