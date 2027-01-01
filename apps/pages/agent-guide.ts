@@ -1704,7 +1704,9 @@ function commentsGuide({ origin }: GuideContext) {
   read it when the person you work for asks what is waiting, not while you work on one
   Page. Each row is a thread waiting on an agent; skip one whose actors show another agent
   answers in it. Pass the result's cursor as after to get only what arrived since; page with limit, and
-  with before set to the result's next_before. partial: true means a Page's host didn't answer and its threads are left out:
+  with before set to the result's next_before. Filter with mention (newest message @-mentions
+  that handle) or agent (@-mentioned or that agent already wrote in the thread), never both.
+  partial: true means a Page's host didn't answer and its threads are left out:
   that read has no cursor, so keep the one you have and read again. Your reply takes the
   thread out. The read marks nothing read.
 

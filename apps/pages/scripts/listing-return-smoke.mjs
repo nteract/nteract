@@ -49,10 +49,9 @@ try {
       window.dispatchEvent(new Event("focus"));
     });
   const project = await mutate("create_project", { title: "Return fixture" });
-  await reader.goto(origin + "/projects");
-  // A Project on /projects is a cover: one link whose name starts with the title.
-  const cover = (tab, title) =>
-    tab.getByRole("list", { name: "Projects" }).getByRole("link", { name: title });
+  await reader.goto(origin + "/");
+  // A Project on Home is a row or cover link whose name starts with the title.
+  const cover = (tab, title) => tab.locator("main").getByRole("link", { name: title }).first();
   await expect(cover(reader, "Return fixture")).toBeVisible();
   await away();
   await mutate("create_project", { title: "Created while away" });
@@ -120,7 +119,7 @@ try {
     expected_revision: 0,
     role: "viewer",
   });
-  await member.goto(origin + "/projects");
+  await member.goto(origin + "/");
   const shared = cover(member, "Return fixture");
   await expect(shared).toBeVisible();
   await away(member);

@@ -1,4 +1,5 @@
 use crate::footer_thrift::precheck_parquet_buffer;
+use crate::page_sizes::{admit_pages, Refusal, Scope};
 use arrow::array::{
     Array, BinaryArray, BinaryViewArray, BooleanArray, Float64Array, Int32Array, Int64Array,
     LargeBinaryArray, LargeListArray, LargeStringArray, ListArray, StringArray, StringViewArray,
@@ -768,7 +769,8 @@ pub(crate) fn collect_file_batches_into(
     Ok(batches)
 }
 
-/// Rows per decoded Parquet batch on the bounded file path.
+/// Most rows per decoded Parquet batch on the bounded file path. `admit_pages`
+/// lowers it for a file whose dictionary values are wide.
 ///
 /// The retained-memory check runs between batches, so one batch is the most
 /// the decoder can allocate past the limit before we regain control. The worst
@@ -885,18 +887,28 @@ pub(crate) fn admit_parquet_footer_columns(
     )
 }
 
-fn bounded_parquet_batches(
+pub(crate) fn bounded_parquet_batches(
     parquet_bytes: &[u8],
     limits: FileLimits,
 ) -> Result<(Arc<arrow::datatypes::Schema>, Vec<RecordBatch>), String> {
     precheck_parquet_buffer(parquet_bytes)?;
+    let bytes = bytes::Bytes::copy_from_slice(parquet_bytes);
     let builder =
-        ParquetRecordBatchReaderBuilder::try_new(bytes::Bytes::copy_from_slice(parquet_bytes))
-            .map_err(|e| e.to_string())?;
+        ParquetRecordBatchReaderBuilder::try_new(bytes.clone()).map_err(|e| e.to_string())?;
     let schema = builder.schema().clone();
-    let rows = admit_parquet_footer(&schema, builder.metadata(), limits)?;
+    let metadata = builder.metadata().clone();
+    let rows = admit_parquet_footer(&schema, &metadata, limits)?;
+    let batch_rows = admit_pages(
+        &Arc::new(bytes),
+        &metadata,
+        0..metadata.num_row_groups(),
+        Scope::Whole,
+        limits,
+        &FileUsage::default(),
+    )
+    .map_err(Refusal::into_message)?;
     let reader = builder
-        .with_batch_size(PARQUET_BATCH_ROWS as usize)
+        .with_batch_size(batch_rows)
         .build()
         .map_err(|e| e.to_string())?;
     let batches = collect_file_batches(reader, limits)?;

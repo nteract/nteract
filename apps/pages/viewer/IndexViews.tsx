@@ -1,6 +1,6 @@
 // Listing controls, navigation, and shared ListHeader used across the index
-// screens (Home, All Pages, Shared with you, Loose Pages, a Project's
-// listing, Search, Trash, Projects, and Inbox), with the Page row and card
+// screens (Home, Your Pages, Shared with you, Loose Pages, a Project's
+// listing, Search, Trash, and Inbox), with the Page row and card
 // Home and the library's list both draw. In the shell chunk: Home shows
 // without the list's chunk (LibraryList.tsx).
 import { useEffect, useId, useState } from "react";
@@ -21,7 +21,6 @@ type PageCards = import("./page-cards.ts").PageCards;
 type CardShrinkOffers = import("./card-shrink-offers.ts").CardShrinkOffers;
 type CardBackfillOffers = import("./card-backfill-offers.ts").CardBackfillOffers;
 
-export type IndexKind = "pages" | "projects";
 export type LibraryRequest = import("../shared/routes.ts").LibraryRequest;
 export type ListingViewModel = {
   loading?: boolean;
@@ -74,8 +73,8 @@ export function ActivityTime({
 }
 
 /**
- * The head index screens share (All Pages, Shared with you, Loose Pages,
- * Search, Trash, Projects, Inbox): the way back to Home, the screen's name
+ * The head index screens share (Your Pages, Shared with you, Loose Pages,
+ * Search, Trash, Inbox): the way back to Home, the screen's name
  * with `note` beside it, and `children`, the screen's actions when it has them.
  */
 export function ListHeader({

@@ -146,6 +146,8 @@ export async function readInbox({
     before: args.before ?? undefined,
     limit: args.limit ?? undefined,
     page_id: args.page_id ?? undefined,
+    mention: args.mention ?? undefined,
+    agent: args.agent ?? undefined,
   });
   const counts = inboxUnread(storage, { principal });
   const shared = [

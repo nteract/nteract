@@ -25,6 +25,7 @@
  */
 import type { EventsEnv } from "./mcp-events-gate.ts";
 import { commentEventsEnabled, eventWebhooksEnabled, mcpEventsEnabled } from "./mcp-events-gate.ts";
+import { normalizeMentionHandle } from "../shared/mentions.ts";
 import { isPageId, isProjectId } from "../shared/routes.ts";
 
 export const EVENTS_EXTENSION_ID = "io.modelcontextprotocol/events";
@@ -32,7 +33,13 @@ export const COMMENT_CREATED = "comment.created";
 export const PAGE_UPDATED = "page.updated";
 export type EventName = typeof COMMENT_CREATED | typeof PAGE_UPDATED;
 export type EventsDialect = "draft" | "beta";
-export type EventArguments = { page_id?: string; project_id?: string; from?: "people" | "anyone" };
+export type EventArguments = {
+  page_id?: string;
+  project_id?: string;
+  from?: "people" | "anyone";
+  mention?: string;
+  agent?: string;
+};
 
 export type EventsRefusalKind =
   | "invalid_params"
@@ -130,6 +137,15 @@ const TYPES = {
           default: "people",
           description: "people = messages people write. anyone adds agents, your own included.",
         },
+        mention: {
+          ...string,
+          description: "Only messages that @-mention this handle (e.g. laptop or @laptop).",
+        },
+        agent: {
+          ...string,
+          description:
+            "Only messages that @-mention this agent handle or threads it already wrote in.",
+        },
       },
       additionalProperties: false,
     },
@@ -147,6 +163,11 @@ const TYPES = {
         author_kind: { ...string, enum: ["person", "agent"] },
         quote: { ...string, description: "Start of the passage the thread is on." },
         text: { ...string, description: "Start of the message." },
+        mentions: {
+          type: "array",
+          items: string,
+          description: "Normalized @-handles mentioned in the message.",
+        },
       },
       required: [
         "page_id",
@@ -231,6 +252,12 @@ export function parseEventArguments(name: EventName, value: unknown): EventArgum
     throw invalid("Send page_id or project_id, not both");
   if (input.from !== undefined && input.from !== "people" && input.from !== "anyone")
     throw invalid("from must be people or anyone");
+  if (input.mention !== undefined && input.agent !== undefined)
+    throw invalid("Send mention or agent, not both");
+  if (input.mention !== undefined && !normalizeMentionHandle(input.mention))
+    throw invalid("mention must be a handle like laptop or @laptop");
+  if (input.agent !== undefined && !normalizeMentionHandle(input.agent))
+    throw invalid("agent must be a handle like laptop or @laptop");
   return input as EventArguments;
 }
 

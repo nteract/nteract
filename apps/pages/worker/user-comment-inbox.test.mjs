@@ -3,12 +3,14 @@ import { test } from "node:test";
 import { sqliteObject } from "../test/sqlite-object.mjs";
 import { COMMENT_INBOX_BOUNDS } from "./comment-inbox-push.ts";
 import {
+  COMMENT_INBOX_MIGRATIONS,
   CommentInboxError,
   INBOX_MARKS_PER_THREAD,
   INBOX_MAX_LIMIT,
   INBOX_READ_MARKS_MAX,
   applyInboxPush,
   commentInboxExists,
+  inboxArrivals,
   inboxHolds,
   applyInboxRemoval,
   inboxUnread,
@@ -17,6 +19,7 @@ import {
   markInboxReadThrough,
   migrateCommentInbox,
 } from "./user-comment-inbox.ts";
+import { migrateObjectSchema } from "./object-sql-schema.ts";
 
 const ME = "user:fixture:me";
 const OTHER = "user:fixture:other";
@@ -637,4 +640,147 @@ test("an author keeps only an author's fields", (t) => {
       /bounds/,
     );
   }
+});
+
+test("mention and agent filters match newest mentions and prior agent actors", (t) => {
+  const { storage, apply, list } = inbox(t);
+  const laptop = agent(ME, "Laptop Bot");
+  const reviewer = agent(ME, "Reviewer");
+  apply(
+    push(PAGE, 1, [
+      thread("t-mentioned", "m-1", person(ME), {
+        last: {
+          message_id: "m-1",
+          created_at: "2026-11-30T12:00:00.000Z",
+          author: person(ME),
+          preview: "@laptop-bot check this",
+          mentions: ["laptop-bot"],
+        },
+      }),
+      thread("t-bound", "m-2", person(ME), {
+        actors: [person(ME), laptop],
+        last: {
+          message_id: "m-2",
+          created_at: "2026-11-30T12:01:00.000Z",
+          author: person(ME),
+          preview: "Follow-up without explicit mention",
+        },
+      }),
+      thread("t-other-agent", "m-3", person(ME), {
+        actors: [person(ME), reviewer],
+        last: {
+          message_id: "m-3",
+          created_at: "2026-11-30T12:02:00.000Z",
+          author: person(ME),
+          preview: "@reviewer please check",
+          mentions: ["reviewer"],
+        },
+      }),
+      thread("t-plain", "m-4", person(ME)),
+    ]),
+  );
+
+  // `mention` matches only threads whose newest message mentions the handle.
+  assert.deepEqual(
+    list({ view: "agents", mention: "@Laptop-Bot" }).threads.map((r) => r.thread_id),
+    ["t-mentioned"],
+  );
+  assert.deepEqual(list({ view: "agents", mention: "laptop-bot" }).threads[0].last.mentions, [
+    "laptop-bot",
+  ]);
+  assert.equal(
+    "mentions" in
+      list({ view: "agents", agent: "laptop-bot" }).threads.find((r) => r.thread_id === "t-bound")
+        .last,
+    false,
+  );
+
+  // `agent` matches both explicit mentions and threads where that agent already wrote.
+  assert.deepEqual(
+    list({ view: "agents", agent: "Laptop Bot" })
+      .threads.map((r) => r.thread_id)
+      .sort(),
+    ["t-bound", "t-mentioned"],
+  );
+  assert.deepEqual(
+    inboxArrivals(storage, { after: 0, people: true, mention: "reviewer", limit: 10 }).map(
+      (r) => r.thread_id,
+    ),
+    ["t-other-agent"],
+  );
+  assert.deepEqual(
+    inboxArrivals(storage, { after: 0, people: true, agent: "@laptop-bot", limit: 10 })
+      .map((r) => r.thread_id)
+      .sort(),
+    ["t-bound", "t-mentioned"],
+  );
+
+  // Refusals: both together, invalid handles, or malformed wire mentions.
+  assert.throws(() => list({ mention: "laptop-bot", agent: "laptop-bot" }), /not both/);
+  assert.throws(() => list({ mention: "@@bad" }), /mention/);
+  assert.throws(() => list({ agent: "bad/slug" }), /agent/);
+  assert.throws(
+    () =>
+      apply(
+        push(PAGE, 2, [
+          thread("t-bad-m", "m-bad", person(ME), {
+            last: {
+              message_id: "m-bad",
+              created_at: "2026-11-30T12:03:00.000Z",
+              author: person(ME),
+              preview: "bad",
+              mentions: ["NotCanonical"],
+            },
+          }),
+        ]),
+      ),
+    CommentInboxError,
+  );
+  assert.throws(
+    () =>
+      apply(
+        push(PAGE, 2, [
+          thread("t-dup-m", "m-dup", person(ME), {
+            last: {
+              message_id: "m-dup",
+              created_at: "2026-11-30T12:03:00.000Z",
+              author: person(ME),
+              preview: "dup",
+              mentions: ["laptop", "laptop"],
+            },
+          }),
+        ]),
+      ),
+    CommentInboxError,
+  );
+});
+
+test("upgrading a v1 comment inbox to v2 backfills agent_actors for pre-existing threads", (t) => {
+  const storage = sqliteObject(t);
+  migrateObjectSchema(storage, {
+    table: "comment_inbox_schema",
+    migrations: COMMENT_INBOX_MIGRATIONS.filter((m) => m.version === 1),
+  });
+  storage.sql.exec(
+    `INSERT INTO comment_inbox_pages (page_id, source, title, acl_revision, lifecycle_revision, revision, truncated, removed, purged, applied_at)
+     VALUES (?, 'owned', 'Plan', 1, 1, 1, 0, 0, 0, 1)`,
+    PAGE,
+  );
+  storage.sql.exec(
+    `INSERT INTO comment_inbox_threads (page_id, thread_id, status, quote, opening, message_count, participating, actors, last_message_id, last_created_at, last_author, last_principal, last_agent, last_preview, activity_seq)
+     VALUES (?, 't-old', 'open', '', 'Opening', 2, 1, ?, 'm-2', '2026-11-30T12:00:00.000Z', ?, ?, 0, 'Follow-up', 1)`,
+    PAGE,
+    JSON.stringify([person(ME), agent(ME, "Kilo Code")]),
+    JSON.stringify(person(ME)),
+    ME,
+  );
+  storage.sql.exec("UPDATE comment_inbox_state SET activity_seq = 1 WHERE id = 1");
+
+  assert.equal(migrateCommentInbox(storage), 2);
+  assert.deepEqual(
+    listInbox(storage, { principal: ME, view: "agents", agent: "kilo-code" }).threads.map(
+      (r) => r.thread_id,
+    ),
+    ["t-old"],
+  );
 });

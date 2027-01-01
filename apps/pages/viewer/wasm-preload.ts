@@ -21,11 +21,11 @@ export const AUTOMERGE_WASM_URL =
  *
  * - `boot`: a Page or Project content opens a document, which waits on the
  *   editor, and a live table's own page is in the editor's chunk. It starts beside app.js, at the default priority.
- * - `account`: Home (/), /pages, /projects and /inbox list, but a Page or
- *   Project usually opens next. The editor warms once the session names an
- *   account, with the WASM at low priority, so the first screen's requests and
- *   card images keep the link. A visitor who isn't signed in can't open a Page
- *   from these, so nothing downloads for them.
+ * - `account`: Home (/) and /inbox list, but a Page or Project usually opens
+ *   next. The editor warms once the session names an account, with the WASM
+ *   at low priority, so the first screen's requests and card images keep the
+ *   link. A visitor who isn't signed in can't open a Page from these, so
+ *   nothing downloads for them.
  * - `open`: anything else waits until a Page opens: /trash, where people
  *   restore or delete, and a missing route, which also covers the Worker's own
  *   pages that load theme.js (/connect, OAuth).
@@ -39,8 +39,6 @@ export function editorStart(
     case "table":
       return "boot";
     case "home":
-    case "pages":
-    case "projects":
     case "inbox":
       return "account";
     default:

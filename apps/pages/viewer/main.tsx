@@ -46,8 +46,6 @@ import {
   FOCUS_LINK_EVENT,
   INBOX_PATH,
   LIBRARY_DEFAULTS,
-  PAGES_PATH,
-  PROJECTS_PATH,
   TRASH_PATH,
   clampPagesQuery,
   inboxPath,
@@ -55,7 +53,6 @@ import {
   isLibraryRoute,
   NO_PROJECT,
   isPlainHomeLibrary,
-  libraryBase,
   libraryPath,
   copyLinkPath,
   pageTitleSlug,
@@ -128,7 +125,6 @@ import { bootRenderPage, takeRenderRoute } from "./render-route.ts";
 import { AccountMenu, displayAccountName, type MenuAccount, type Owner } from "./AccountMenu.tsx";
 import {
   ShellDialogs,
-  lazyDialog,
   projectFromReceipt,
   type ContainerDialog,
   type Project,
@@ -146,7 +142,7 @@ import type { LibraryProps } from "./Library.tsx";
 import type { CommentThread } from "./CommentsPanel.tsx";
 import type { NoAccessState } from "./no-access.ts";
 
-type ScreenKind = "home" | "pages" | "projects" | "inbox" | "trash" | "table";
+type ScreenKind = "home" | "inbox" | "trash" | "table";
 type Visit = {
   kind: ScreenKind;
   principal: string | null;
@@ -363,7 +359,6 @@ const inboxCount = new InboxCount({
 // The inbox screen is its own chunk: the library at / never needs it. A
 // chunk that fails to load reaches the shell's ScreenBoundary, which offers
 // Reload.
-const ProjectsIndex = lazyDialog((module) => module.ProjectsIndex);
 const Inbox = lazy(() => import("./Inbox.tsx").then((module) => ({ default: module.Inbox })));
 const inboxMarks = new InboxMarks({
   call: tool,
@@ -456,9 +451,9 @@ function App() {
     // latest answer, or null. The account menu shows it on every screen.
     [quota, setQuota] = useState<unknown>(null),
     [projectOpen, setProjectOpen] = useState<string | null>(null),
-    // A listing screen: { kind: "projects" | "pages" | "home" | "inbox",
-    // library, inbox, visit, principal } or null. "home" and "pages" are the
-    // Pages library at / and /pages; `inbox` is the comment inbox's view.
+    // A listing screen: { kind: "home" | "inbox" | "trash" | "table",
+    // library, inbox, visit, principal } or null. "home" is the Pages library
+    // at /; `inbox` is the comment inbox's view.
     // `visit` remounts the listing for each navigation to it; Back
     // and Forward from one library address to another keep it, and the
     // mounted library takes the new `library` (normalizeLibraryView), which
@@ -1165,8 +1160,7 @@ function App() {
     }
     return true;
   }
-  /** Show an index route (readPageRoute's `projects`, `pages`, `inbox` or
-   * `trash`). */
+  /** Show an index route (readPageRoute's `inbox`, `trash`, or `table`). */
   function openIndex(route: PageRoute, { historyMode = "push" } = {}) {
     if (!isIndexRoute(route)) return;
     home(null, { historyMode: "none", refreshCatalog: false });
@@ -1174,18 +1168,16 @@ function App() {
     // A table's page is in the editor's chunk (page-editor.ts).
     if (route.kind === "table") editor.start();
     setIndex({
-      ...listingVisit(route.kind, route.kind === "pages" ? route.library : undefined),
+      ...listingVisit(route.kind),
       inbox: route.kind === "inbox" ? route.inbox : undefined,
       tableId: route.kind === "table" ? route.tableId : undefined,
     });
   }
   const openTable = (tableId: string) =>
     openIndex({ kind: "table", tableId, path: tablePath(tableId) });
-  /** Header Inbox, Back to Pages links, and the switcher's index links.
-   * Pages opens the library at /. */
+  /** Header Inbox and Back to Home links. */
   function navigateIndex(kind: string) {
-    if (kind === "projects") openIndex(readPageRoute(PROJECTS_PATH));
-    else if (kind === "inbox") openIndex(readPageRoute(INBOX_PATH));
+    if (kind === "inbox") openIndex(readPageRoute(INBOX_PATH));
     else home(null);
   }
   /** A filter chosen on the inbox: its address follows, as a new history
@@ -1210,18 +1202,6 @@ function App() {
   const reportListing = (visit: number, principal: string | null) => (message: string) => {
     if (indexCurrent(visit, principal)) setError(message);
   };
-  // Following a Project or Shared with you uses the link's Home address.
-  // Sorting or searching an existing listing keeps its original base.
-  const libraryDestination = (
-    route: Extract<PageRoute, { kind: "home" | "pages" }>,
-    library: LibraryView,
-  ) =>
-    (library.access === "shared" && route.library.access !== "shared") ||
-    (library.projectId &&
-      library.projectId !== NO_PROJECT &&
-      library.projectId !== route.library.projectId)
-      ? "/"
-      : libraryBase(route);
   /** A view chosen in the library: the address and the visit's view follow
    * it, so Back, a reload, or a remount after a failed Page open show it
    * again. A choice pushes a history entry; a typed search replaces it. A
@@ -1232,13 +1212,10 @@ function App() {
     (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
       const route = readPageRoute(location.href);
       if (!indexCurrent(visit, principal) || !isLibraryRoute(route)) return;
-      const base = libraryDestination(route, library);
       setIndex((current) =>
-        current?.visit === visit
-          ? { ...current, kind: base === "/" ? "home" : "pages", library }
-          : current,
+        current?.visit === visit ? { ...current, kind: "home", library } : current,
       );
-      writeRoute(libraryPath(base, library), { replace, state: { pageId: null } });
+      writeRoute(libraryPath("/", library), { replace, state: { pageId: null } });
     };
   /** The library's view at an address no visit owns: after a Page closed
    * without navigating (moved to Trash, say), / shows the library. */
@@ -1247,7 +1224,7 @@ function App() {
   const followAddress = (library: LibraryView, { replace }: { replace?: boolean } = {}) => {
     const route = readPageRoute(location.href);
     if (host.current || !isLibraryRoute(route)) return;
-    writeRoute(libraryPath(libraryDestination(route, library), library), {
+    writeRoute(libraryPath("/", library), {
       replace,
       state: { pageId: null },
     });
@@ -1297,7 +1274,7 @@ function App() {
       !shown.projectOpen &&
       !shown.unopened &&
       shown.noAccess.name === "none" &&
-      (shown.index?.kind === "home" || shown.index?.kind === "pages") &&
+      shown.index?.kind === "home" &&
       shown.index.principal === authentication.current?.identity?.principal
     );
   }
@@ -1361,9 +1338,7 @@ function App() {
       home(null, { historyMode: "replace", refreshCatalog: false });
       setError("This Page link is not valid.");
     }
-    // The Projects index requests its first page through the same ProjectList
-    // after its route chunk mounts, even if the local catalog has finished.
-    void refresh({ listProjects: route.kind !== "projects" }).catch((error) => {
+    void refresh().catch((error) => {
       if (!host.current) showError(error);
     });
   }
@@ -1605,8 +1580,7 @@ function App() {
     dashboardScreen &&
     index?.kind !== "trash" &&
     index?.kind !== "inbox" &&
-    index?.kind !== "table" &&
-    index?.kind !== "projects";
+    index?.kind !== "table";
   const currentLibraryRoute = readPageRoute(location.href);
   const currentLibraryView = index?.library ?? libraryOf(currentLibraryRoute);
   // The Project a listing shows, when the header's search stays inside it:
@@ -1709,8 +1683,7 @@ function App() {
     window.addEventListener("keydown", focusSearch);
     return () => window.removeEventListener("keydown", focusSearch);
   }, [dashboardScreen]);
-  const refreshHeaderInbox =
-    dashboardScreen && (index?.kind === "trash" || index?.kind === "projects");
+  const refreshHeaderInbox = dashboardScreen && index?.kind === "trash";
   useEffect(() => {
     if (!refreshHeaderInbox) return;
     inboxCount.refresh();
@@ -2173,6 +2146,8 @@ function App() {
     await host.close(host.current, { onError: (error) => (failed = error) });
     await cleared;
     if (failed) throw failed;
+    // GET / without a query redirects to sign-in when PAGES_SIGNED_OUT_HOME=sign-in;
+    // /pages serves the signed-out shell and followRouteNow replaces it with /.
     location.href = "/pages";
   }
   function continueWriting() {
@@ -2217,20 +2192,16 @@ function App() {
   }
   const [tableTitle, setTableTitle] = useState<string | undefined>();
   useEffect(() => {
-    // /pages is headed "Pages", the product name, so its tab is the product
-    // name alone rather than "Pages · Pages".
     document.title = brandTabTitle(
       page
         ? page.title || "Untitled"
-        : index?.kind === "projects" && !projectOpen && !opening
-          ? "Projects"
-          : index?.kind === "inbox" && !projectOpen && !opening
-            ? "Inbox"
-            : index?.kind === "trash" && !projectOpen && !opening
-              ? "Trash"
-              : index?.kind === "table" && !projectOpen && !opening
-                ? (tableTitle ?? "Table")
-                : undefined,
+        : index?.kind === "inbox" && !projectOpen && !opening
+          ? "Inbox"
+          : index?.kind === "trash" && !projectOpen && !opening
+            ? "Trash"
+            : index?.kind === "table" && !projectOpen && !opening
+              ? (tableTitle ?? "Table")
+              : undefined,
     );
   }, [page?.title, index, projectOpen, opening, tableTitle]);
   // The open Page's title as this tab has it, over a listing's older copy.
@@ -2296,10 +2267,10 @@ function App() {
       : null;
   const shownAccountName = displayAccountName(menuAccount);
   const usage = quotaUsage(quota);
-  // On Home and /pages, where New Page is the main action. A Page or Project
+  // On Home, where New Page is the main action. A Page or Project
   // already open still saves, so neither shows it.
   const libraryKind = page ? null : (index?.kind ?? readPageRoute(location.href).kind);
-  const limitBanner = libraryKind === "home" || libraryKind === "pages" ? quotaBanner(usage) : null;
+  const limitBanner = libraryKind === "home" ? quotaBanner(usage) : null;
   const openComments = threads.filter((thread) => thread.state === "open").length;
   const recoveryDownload = recoveryDownloadAction(localRecoveries, downloadDraft);
   // The page menu: Document actions on desktop, the ⋯ menu on phones. A run
@@ -2701,7 +2672,7 @@ function App() {
             signedIn={!!account}
             controls={authentication.current?.accountControls === true}
             usage={usage}
-            onShowPages={() => openIndex(readPageRoute(PAGES_PATH))}
+            onShowPages={() => home(null, { library: { ...LIBRARY_DEFAULTS, access: "owned" } })}
             onSignOut={signout}
             onSignedOut={() => void leaveSignedOut().catch(showError)}
           />
@@ -2735,12 +2706,13 @@ function App() {
             className="quota-banner"
             actions={
               usage?.level === "full" &&
-              libraryKind === "home" && (
+              libraryKind === "home" &&
+              (index?.library ?? libraryOf(readPageRoute(location.href))).access !== "owned" && (
                 <Button
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => openIndex(readPageRoute(PAGES_PATH))}
+                  onClick={() => home(null, { library: { ...LIBRARY_DEFAULTS, access: "owned" } })}
                 >
                   Review Pages
                 </Button>
@@ -2805,9 +2777,7 @@ function App() {
                   : null,
               onCreateInProject: (projectId) => createIn({ project_id: projectId }),
               onTrash: showTrash,
-              // Go to's All Pages is the full list; Home is the brand link.
-              onOpenIndex: (kind) =>
-                kind === "pages" ? openIndex(readPageRoute(PAGES_PATH)) : navigateIndex(kind),
+              onHome: () => home(null),
               projects,
               currentProjectId: projectOpen,
               onOpenProject: (id) => openProject(id),
@@ -2993,22 +2963,8 @@ function App() {
               >
                 Retry opening Project
               </button>
-              <a href={PROJECTS_PATH}>Back to Projects</a>
+              <a href="/">Back to Home</a>
             </main>
-          ) : index?.kind === "projects" ? (
-            <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
-              <ProjectsIndex
-                key={index.visit}
-                tool={tool}
-                principal={index.principal}
-                requestProjects={() => projectList.request(index.principal)}
-                onNavigate={navigateIndex}
-                onOpenProject={(id) => openProject(id)}
-                onProjectCreated={projectCreated}
-                onError={reportListing(index.visit, index.principal)}
-                onRetry={retryListing}
-              />
-            </Suspense>
           ) : index?.kind === "inbox" ? (
             <Suspense fallback={<main className="page-library index-view" aria-busy="true" />}>
               <Inbox
@@ -3019,7 +2975,7 @@ function App() {
                 view={index.inbox}
                 count={inboxCount}
                 marks={inboxMarks}
-                onNavigate={navigateIndex}
+                onHome={() => home(null)}
                 onViewChange={followInbox(index.visit)}
                 onOpen={(id, link) =>
                   void open(id, { slug: link?.slug ?? null, thread: link?.thread ?? null })

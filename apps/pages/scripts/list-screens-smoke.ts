@@ -1,17 +1,17 @@
 // List screens E2E. One account goes from nothing, to one Page of each kind,
 // to many, and at each stage a real browser checks every list screen:
 //   1. Each starts with the Home link, then its heading, with no tab row and
-//      no Project chit bar: All Pages (/pages), a search, Shared with you
+//      no Project chit bar: Your Pages (/?show=owned), a search, Shared with you
 //      (/?show=shared), Loose Pages and Trash (/trash).
 //   2. Every screen has the dashboard's links (Home, Shared with you, Trash)
 //      with the current one marked, and each list's Home link returns.
 //   3. The header's New menu makes Pages and Projects; no list head does.
-//   4. All Pages keeps the list display and By Project, whose loose group is
+//   4. Your Pages keeps the list display and By Project, whose loose group is
 //      "Loose Pages". Shared with you offers no By Project.
 //   5. Trash opens from its address, survives a reload and Back leaves it.
 //   6. A Project filter (/pages?project=<id>) still opens from its address.
 //   7. An address that names nothing lands on Home with the notice.
-//   8. Sort is two segments on All Pages, Loose Pages and a search: a choice
+//   8. Sort is two segments on Your Pages, Loose Pages and a search: a choice
 //      is in the address and Back restores the other.
 //   9. Nothing overflows sideways at 390px.
 //  10. Shared with you shows its Pages by person: two local accounts share
@@ -64,7 +64,7 @@ const ALICE = { email: "alice@localhost", name: "Alice Example", initials: "AE" 
 const DEV = { email: "dev@localhost", name: "Local Developer", initials: "LD" };
 type Sharer = typeof ALICE;
 const SHARED = "/?show=shared";
-const LOOSE = "/pages?show=owned&project=none";
+const LOOSE = "/?show=owned&project=none";
 const VIEWS = [
   [1280, "light"],
   [1280, "dark"],
@@ -182,20 +182,14 @@ try {
       await expect(lists.getByRole("link", { name: "Trash" })).toHaveAttribute("href", "/trash");
       await shot("home");
 
-      await view.goto(`${origin}/pages`);
-      const all = counts.mine + counts.shared;
-      // On a phone (<= 640px, matching get-started.css) the empty Get started
-      // screen offers Blank Page above the fold.
-      if (all) await expect(main.locator(".library-list-note")).toHaveText(pages(all));
-      else {
-        await expect(main).toContainText("Get started");
-        if (width <= 640)
-          await expect(main.getByRole("button", { name: "Blank Page" })).toBeVisible();
-      }
-      await head("All Pages");
+      await view.goto(`${origin}/?show=owned`);
+      if (counts.mine)
+        await expect(main.locator(".library-list-note")).toHaveText(pages(counts.mine));
+      else await expect(main).toContainText("You have no Pages yet. Start one from New.");
+      await head("Your Pages");
       await shot("all-pages");
 
-      await view.goto(`${origin}/pages?q=ledger`);
+      await view.goto(`${origin}/?q=ledger`);
       await head("Search results");
       if (counts.mine) await expect(main).toContainText("Shed ledger");
       else await expect(main).toContainText("No Pages match");
@@ -405,9 +399,9 @@ try {
   const segment = (name: string) =>
     view.getByRole("group", { name: "Sort" }).getByRole("button", { name, exact: true });
   for (const [name, address, sorted] of [
-    ["all-pages", "/pages", "/pages?sort=title"],
+    ["all-pages", "/?show=owned", "/?show=owned&sort=title"],
     ["loose", LOOSE, `${LOOSE}&sort=title`],
-    ["search", "/pages?q=ledger", "/pages?q=ledger&sort=title"],
+    ["search", "/?q=ledger", "/?q=ledger&sort=title"],
   ]) {
     for (const [width, scheme] of VIEWS) {
       await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
@@ -446,7 +440,7 @@ try {
   // The keyboard reaches both segments, and the focus ring is 1px.
   await view.setViewportSize({ width: 1280, height: 900 });
   await view.emulateMedia({ colorScheme: "light" });
-  await view.goto(`${origin}/pages`);
+  await view.goto(`${origin}/?show=owned`);
   await segment("Last activity").focus();
   await view.keyboard.press("Tab");
   await expect(segment("Title")).toBeFocused();
@@ -456,7 +450,7 @@ try {
   });
   assert.match(ring, /(^1px solid)|( 0px 0px 0px 1px)/, `Sort's focus ring: ${ring}`);
   await view.keyboard.press("Enter");
-  await expect(view).toHaveURL(`${origin}/pages?sort=title`);
+  await expect(view).toHaveURL(`${origin}/?show=owned&sort=title`);
   // With reduced motion the thumb moves at once.
   await view.emulateMedia({ reducedMotion: "reduce" });
   assert.equal(
@@ -507,11 +501,11 @@ try {
   await expect(main.getByRole("button", { name: "Restore" })).toHaveCount(5);
   complete("Trash survives Back, Forward and a reload");
 
-  // All Pages keeps its display and grouping.
+  // Your Pages keeps its display and grouping.
   for (const [width, scheme] of VIEWS) {
     await view.setViewportSize({ width, height: width < 600 ? 844 : 900 });
     await view.emulateMedia({ colorScheme: scheme });
-    await view.goto(`${origin}/pages`);
+    await view.goto(`${origin}/?show=owned`);
     await view.getByRole("button", { name: "By Project" }).click();
     await expect(main).toContainText("Loose Pages");
     await expect(main).toContainText("Harvest Supper");
@@ -554,7 +548,7 @@ try {
   for (const project of projects) {
     await expect(view.locator(`main.library-home a[href="/?project=${project}"]`)).toHaveCount(1);
   }
-  complete("All Pages groups by Project and lists; a Project filter and a bad address still open");
+  complete("Your Pages groups by Project and lists; a Project filter and a bad address still open");
 
   assert.deepEqual(report.errors, [], `unexpected pageerrors: ${report.errors.join("; ")}`);
   report.cleaned = true;

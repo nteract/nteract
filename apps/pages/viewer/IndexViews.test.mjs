@@ -53,7 +53,7 @@ document.addEventListener("click", (event) => event.preventDefault());
 const bundle = await build({
   stdin: {
     contents:
-      'export * from "./IndexViews.tsx"; export * from "./ProjectsIndex.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx"; export { PageRail } from "./PageRail.tsx";',
+      'export * from "./IndexViews.tsx"; export * from "./Library.tsx"; export { SubPages } from "./SubPages.tsx"; export * from "./Inbox.tsx"; export * as bodySearchChunk from "./body-search-chunk.ts"; export { ChoiceMenu } from "./ChoiceMenu.tsx"; export { SortSwitch } from "./LibraryList.tsx"; export { PageRail } from "./PageRail.tsx";',
     resolveDir: fileURLToPath(new URL(".", import.meta.url)),
     loader: "js",
   },
@@ -113,7 +113,6 @@ const bundle = await build({
 const {
   InboxLink,
   Library,
-  ProjectsIndex,
   SubPages,
   Inbox,
   INBOX_EMPTY,
@@ -2386,135 +2385,6 @@ test("199 ASCII characters and an emoji, typed or pasted, leave one string every
   }
 });
 
-test("/projects New Project button opens the ProjectCreator dialog", async () => {
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      tool: async () => ({ projects: [], next_cursor: null }),
-      onNavigate: () => {},
-      onOpenProject: () => {},
-    }),
-  );
-  const createBtn = [...host.querySelectorAll(".library-heading button")].find(
-    (b) => b.textContent.trim() === "New Project",
-  );
-  assert.ok(createBtn, "renders New Project button in /projects heading");
-  await click(createBtn);
-  for (let i = 0; i < 20 && !document.querySelector('[role="dialog"].container-dialog'); i++)
-    await settle();
-  const dialog = document.querySelector('[role="dialog"].container-dialog');
-  assert.ok(dialog, "clicking New Project on /projects opens the creation dialog");
-  await unmount();
-  await settle();
-});
-
-test("/projects shows every Project as a cover, last active first, and opens one", async () => {
-  const opened = [];
-  const other = projectId.replace("prj_2", "prj_3");
-  const quiet = projectId.replace("prj_2", "prj_4");
-  const page = (n, project, at) => ({
-    page_id: id(n),
-    title: `Page ${n}`,
-    project_id: project,
-    updated_at: at,
-  });
-  const calls = [];
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      principal: "user:alice",
-      tool: async (name, args) => {
-        calls.push([name, args]);
-        if (name === "list_projects")
-          return {
-            projects: [
-              { project_id: projectId, title: "Launch", description: "Where the launch lives." },
-              { project_id: other, title: "Plain", description: "" },
-              { project_id: quiet, title: "Quiet", updated_at: "2026-01-02T00:00:00Z" },
-            ],
-            next_cursor: null,
-          };
-        if (name === "list_pages" && !args.project_id)
-          return {
-            pages: [
-              page(1, other, "2026-03-02T00:00:00Z"),
-              page(2, projectId, "2026-03-01T00:00:00Z"),
-            ],
-            next_cursor: null,
-          };
-        if (name === "list_pages" && args.project_id === other)
-          return {
-            pages: [page(1, other, "2026-03-02T00:00:00Z"), page(3, other, "2026-02-01T00:00:00Z")],
-            next_cursor: null,
-            principal: "user:alice",
-          };
-        if (name === "list_pages" && args.project_id === projectId)
-          return { pages: [page(2, projectId, "2026-03-01T00:00:00Z")], next_cursor: "more" };
-        // Quiet's answer names another account: it is dropped.
-        if (name === "list_pages")
-          return { pages: [page(4, quiet, "2026-03-03T00:00:00Z")], principal: "user:bob" };
-        return {};
-      },
-      onNavigate: () => {},
-      onOpenProject: (id) => opened.push(id),
-      onError: () => {},
-      onRetry: (retry) => retry(),
-    }),
-  );
-  for (let i = 0; i < 5; i++) await settle();
-  assert.equal(host.querySelector("h1").textContent, "Projects 3 Projects");
-  assert.equal(
-    host.querySelector(".library-list-heading h1 .library-list-note")?.textContent,
-    "3 Projects",
-  );
-  assert.equal(host.querySelector(".index-back-link").textContent.trim(), "Home");
-  // The newest Page among the recent ones orders the covers; Quiet has only
-  // its record's own time.
-  assert.deepEqual(text(host, ".home-project-title"), ["Plain", "Launch", "Quiet"]);
-  assert.deepEqual(text(host, ".home-project-description"), ["Where the launch lives."]);
-  // Each cover's own request counts its Pages: exact, a floor, and none.
-  assert.deepEqual(text(host, ".home-project-text .home-meta"), ["2 Pages", "1+ Pages"]);
-  assert.deepEqual(
-    [...host.querySelectorAll(".home-cover")].map((cover) => cover.children.length),
-    [2, 1, 0],
-  );
-  assert.deepEqual(
-    calls
-      .filter(([name, args]) => name === "list_pages" && args.project_id)
-      .map(([, args]) => args),
-    [other, projectId, quiet].map((project_id) => ({ project_id, limit: 50 })),
-  );
-  // A cover is a plain link to the Project's listing; the shell follows it.
-  const link = host.querySelector(".home-project-link");
-  assert.equal(link.getAttribute("href"), `/?project=${other}`);
-  assert.deepEqual(opened, []);
-  await unmount();
-});
-
-test("a listing that fails reports to the banner, offers Try again, and recovers", async () => {
-  let fail = true;
-  const errors = [],
-    retries = [];
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      tool: async () => {
-        if (fail) throw new TypeError("Failed to fetch");
-        return { projects: [] };
-      },
-      onNavigate: () => {},
-      onOpenProject: () => {},
-      onError: (message) => errors.push(message),
-      onRetry: (retry) => (retries.push(true), retry()),
-    }),
-  );
-  assert.deepEqual(errors.at(-1), "Pages can't reach the server. Try again in a moment.");
-  assert.equal(host.querySelector("[role=status]"), null);
-  fail = false;
-  await click([...host.querySelectorAll("button")].find((b) => b.textContent === "Try again"));
-  await settle();
-  assert.equal(retries.length, 1);
-  assert.match(host.textContent, /No Projects yet/);
-  await unmount();
-});
-
 test("date groups and the Last activity column read the content time, as the sort does", async () => {
   // list_pages orders by content_updated_at || updated_at. A content edit
   // doesn't move updated_at, so this Page's catalog time is September while
@@ -3986,7 +3856,7 @@ const markAllRead = (host) =>
 const inboxProps = (overrides) => ({
   principal: "user:alice",
   view: "unread",
-  onNavigate: () => {},
+  onHome: () => {},
   onViewChange: () => {},
   onOpen: () => {},
   onError: () => {},
@@ -5387,63 +5257,9 @@ test("Get started counts the Pages in Trash from this account's own answer", asy
   }
 });
 
-test("ProjectsIndex omits the count note while paginated, loading more, or stalled", async () => {
-  const firstId = `prj_${crypto.randomUUID()}`;
-  const secondId = `prj_${crypto.randomUUID()}`;
-  const more = deferred();
-  let failSecond = true;
-  const tool = async (name, args) => {
-    if (name === "list_projects") {
-      if (!args?.cursor)
-        return {
-          projects: [{ project_id: firstId, title: "Alpha", updated_at: "2026-03-02T00:00:00Z" }],
-          next_cursor: "page-2",
-        };
-      if (failSecond) {
-        failSecond = false;
-        return more.promise;
-      }
-      return {
-        projects: [{ project_id: secondId, title: "Beta", updated_at: "2026-03-01T00:00:00Z" }],
-        next_cursor: null,
-      };
-    }
-    if (name === "list_pages") return { pages: [], next_cursor: null };
-    if (name === "page_cards") return { cards: {} };
-    return {};
-  };
-  const { host, unmount } = await mount(
-    createElement(ProjectsIndex, {
-      tool,
-      onNavigate: () => {},
-      onOpenProject: () => {},
-      onError: () => {},
-      onRetry: (retry) => retry(),
-    }),
-  );
-  for (let i = 0; i < 4; i++) await settle();
-  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count while cursor remains");
-
-  // Loading more (state = more): still no partial count.
-  await click(button(host, "Load more Projects"));
-  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count during loadingMore");
-
-  // Stalled pagination (state = stalled): still no partial count.
-  more.reject(new Error("offline"));
-  await settle();
-  assert.equal(host.querySelector("h1 .library-list-note"), null, "no count while stalled");
-
-  // Retry finishes with cursor = null: exact count appears.
-  await click(button(host, "Try again"));
-  for (let i = 0; i < 4; i++) await settle();
-  assert.equal(host.querySelector("h1 .library-list-note")?.textContent, "2 Projects");
-  await unmount();
-});
-
-test("Trash, mobile save status, and phone Project cover stylesheets keep their layout contracts", async () => {
+test("Trash and mobile save status stylesheets keep their layout contracts", async () => {
   const { readFileSync } = await import("node:fs");
   const styleCss = readFileSync(new URL("./style.css", import.meta.url), "utf8");
-  const homeCss = readFileSync(new URL("./library-home.css", import.meta.url), "utf8");
   const listCss = readFileSync(new URL("./library-list.css", import.meta.url), "utf8");
   assert.doesNotMatch(
     styleCss,
@@ -5454,10 +5270,6 @@ test("Trash, mobile save status, and phone Project cover stylesheets keep their 
     styleCss,
     /\.document-status\s*\{\s*max-width:\s*50px;/,
     "50px mobile status wrap trap removed",
-  );
-  assert.match(
-    homeCss,
-    /@media\s*\(max-width:\s*640px\)\s*\{[^}]*\.home-projects\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/s,
   );
   assert.match(listCss, /\.trash-row-meta\s*\{[^}]*white-space:\s*nowrap;/s);
 });
