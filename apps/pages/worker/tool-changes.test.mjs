@@ -101,11 +101,22 @@ test("change reads capture delta and heads before the revision is named", async 
   assert.equal((await read(f, { since_revision: result.body.revision })).body.changes.length, 0);
 });
 
+test("change reads accept the same open selector as Page reads and default to summary", async (t) => {
+  const f = await fixture(t);
+  const args = { since_revision: f.base };
+  assert.equal((await read(f, args)).body.comments_mode, "summary");
+  const result = await read(f, { ...args, comments: "open" });
+  assert.equal(result.status, 200);
+  assert.equal(result.body.comments_mode, "open");
+  assert.ok(result.body.changes.length);
+});
+
 test("invalid/unknown history and unknown options never masquerade as an empty change feed", async (t) => {
   const f = await fixture(t);
   for (const args of [
     {},
     { since_revision: f.base, mystery: true },
+    { since_revision: f.base, comments: "unread" },
     { since_revision: f.base, max_bytes: 4095 },
     { since_heads: [] },
   ]) {

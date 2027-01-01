@@ -634,6 +634,43 @@ test("replacing a comment's marked text with identical plain text reports a form
   assert.equal(delta.comments[0].messages[0].body, "Original");
 });
 
+test("open comment snapshots and deltas track the open set without leaking resolved bodies", () => {
+  const doc = page();
+  let {
+    comments,
+    result: { thread_id },
+  } = comment(doc, newCommentsDoc(), { block_id: "one", body: "Original" });
+  const open = (since) => readBoth(doc, comments, A.getHeads(doc), since, { comments: "open" });
+  const change = (action, extra = {}) => {
+    const prior = A.getHeads(comments);
+    ({ comments } = commentChange(doc, comments, (apply) => {
+      apply({ action, thread_id, ...extra });
+    }));
+    return open(prior).comments;
+  };
+  const snapshot = open();
+  assert.equal(snapshot.comments_snapshot, true);
+  assert.equal(snapshot.comments[0].messages[0].body, "Original");
+  const reply = change("reply", { body: "Reply" });
+  assert.equal(reply[0].change, "updated");
+  assert.deepEqual(
+    reply[0].messages.map((m) => m.body),
+    ["Reply"],
+  );
+  assert.deepEqual(change("resolve"), [{ thread_id, change: "resolved" }]);
+  assert.deepEqual(open().comments, []);
+  const closed = A.getHeads(comments);
+  const reopened = change("reopen");
+  assert.equal(reopened[0].change, "inserted");
+  assert.deepEqual(reopened[0].messages.map((m) => m.body).sort(), ["Original", "Reply"]);
+  const active = A.getHeads(comments);
+  comments = A.change(comments, (d) => {
+    delete d.threads[thread_id];
+  });
+  assert.deepEqual(open(active).comments, [{ thread_id, change: "deleted" }]);
+  assert.deepEqual(open(closed).comments, []);
+});
+
 test("comment defaults return compact changes and all mode only changed current messages", (t) => {
   const doc = page();
   let { comments, result: ids } = comment(doc, newCommentsDoc(), {
@@ -754,7 +791,7 @@ test("selectors reject unsupported modes and unbounded arguments", () => {
   const doc = page(),
     heads = A.getHeads(doc);
   for (const args of [
-    { comments: "open" },
+    { comments: "unread" },
     { comments: null },
     { max_bytes: 4095 },
     { max_bytes: 262145 },

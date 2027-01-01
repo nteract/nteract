@@ -548,7 +548,11 @@ export const tools: McpToolDescriptor[] = [
       page_id: page,
       since_revision: revision,
       since_comment_revision: { ...string, description: "Comment rev (c…)." },
-      comments: choice("none", "summary", "all"),
+      comments: {
+        ...choice("none", "summary", "open", "all"),
+        description:
+          "Default summary. open includes messages and reports threads leaving the open set.",
+      },
       max_bytes: readBudget,
     },
     ["page_id", "since_revision"],

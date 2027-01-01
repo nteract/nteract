@@ -1559,12 +1559,16 @@ keeping untouched neighbors' ids.
 ### Catch up before editing (\`read_page_changes\`)
 
 Pass \`page_id\` (or \`project_id\`) and \`since_revision\` (plus
-\`since_comment_revision\` for comment deltas; omitting it returns every thread
+\`since_comment_revision\` for comment deltas; omitting it returns every matching thread
 with \`comments_snapshot: true\`). Returns current \`revision\`,
 \`title_changed\`, net changed nodes (with \`node_id\`, \`before_node_id\`,
 current Markdown, typed fields; deleted nodes carry only \`node_id\` and
 \`type\`), and changed comment threads.
 
+- \`comments\` defaults to \`"summary"\`. Use \`"open"\` for open threads with
+  messages. Drop \`resolved\` and \`deleted\` IDs from the open set. Reopened
+  threads arrive as full inserts. Updates include only changed messages.
+  Omit \`since_comment_revision\` when switching modes to start a fresh snapshot.
 - **Attribution:** \`writers\` lists distinct writers
   (\`{principal, displayName, driver, agent?, via}\` or \`{recorded: false}\`);
   each content change carries \`written_by\` indexes (\`title_written_by\` for
