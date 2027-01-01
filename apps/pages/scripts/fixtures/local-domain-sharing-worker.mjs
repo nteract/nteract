@@ -3,7 +3,7 @@ import worker from "../../worker/index.ts";
 import { createLocalOidcIssuer } from "@nteract/local-oidc";
 import { fixtureFetch } from "./local-api-keys.mjs";
 import { localOidcStore } from "../../worker/local-oidc-store.ts";
-export { Page, Catalog, PageRecords, Space } from "../../worker/index.ts";
+export { Page, Catalog, LiveTable, PageRecords, Space } from "../../worker/index.ts";
 
 const origin = PAGES_E2E_ORIGIN;
 globalThis.fetch = fixtureFetch(origin, PAGES_E2E_RESPONSES, globalThis.fetch.bind(globalThis));

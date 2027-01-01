@@ -202,6 +202,13 @@ lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
 `replace_nodes`. The editor resets a typed start to 1 too
 (`wordgardListStarts`), with no warning.
 
+A read shows a placed view as `[View: <view_id>]` and a source-bound dataframe
+as `[Dataframe: <title>; source: <source_id>]`. Written as Markdown, either line
+is plain text. `create_page` and `edit_page` receipts carry a `placeholder_text`
+warning ([placeholder-warning.ts](model/placeholder-warning.ts)) for each
+top-level paragraph the write left as only such a line, up to 16. It gives the
+paragraph's `node_id` and the operations that put the node in its place.
+
 The interface keeps navigation and account actions outside the document, with
 contextual formatting, a searchable Pages list, and System/Light/Dark appearance
 using nteract's shared tokens. Theme preferences are browser-local. **Copy as
@@ -2111,8 +2118,8 @@ consumers; search appears when more than one source is listed):
   attribution (marking agent labels as client-provided), retained revision
   history, and connections from placed tables and views. Selecting a connection
   locates it in the Page. Distinguishes following vs. pinned bindings (including
-  pins whose revisions are no longer retained). Anywidget connections come from
-  the shared direct-reference inventory (module, stylesheet, paired buffers,
+  pins whose revisions are no longer retained). View connections come from
+  the shared direct-reference inventory (module, stylesheet, data, imports,
   child models), listing each spec location separately even when sharing one
   source transfer. Covers offscreen and repeated placements (holding view
   replicas while open and releasing on close); unreadable content or unavailable
@@ -2401,7 +2408,7 @@ root is:
 
 `spec` is collaborative text: a rewrite replaces it with `updateText`. For Vega-Lite, `data`
 names exactly the datasets the spec reads, each bound to one of the Page's
-sources. Anywidget references live only in `spec`; its stored `data` is empty
+sources. A JavaScript view's references live only in `spec`; its stored `data` is empty
 and omitted from API reads/writes. View summaries expose derived `dependencies`
 with `{source, role, location}` for those references. If a stored widget spec cannot be inspected, its summary retains the view metadata and revision with `dependencies_unavailable: true` instead of breaking the Page read. A data name matches `^[A-Za-z_][A-Za-z0-9_-]{0,63}$` and is never
 `constructor`, `prototype` or `__proto__`; a view binds at most 32. Every map
@@ -2491,42 +2498,40 @@ browser write access and refuses a frame that changes one
 `pages.view:1`; a client that doesn't still opens the Page. Discovery lists
 the views that exist as `documents.views`, `{ [view_id]: documentId }`.
 
-### Anywidget outputs
+### JavaScript views
 
-`application/vnd.nteract.anywidget.v2+json` hosts standard
-[Anywidget Front-End Modules (AFM)](https://anywidget.dev/en/afm/) with local model
-state and no backend. A minimal spec is `{ "module": { "source_id": "counter-module" }, "state": { "count": 0 } }`.
+`application/vnd.nteract.module-view.v1+json` hosts an
+[Anywidget Front-End Module (AFM)](https://anywidget.dev/en/afm/) and its model,
+with no backend. Its stored spec holds the fields `set_view` takes:
 
 ```json
 {
   "module": { "source_id": "audio-module", "revision": "3" },
   "stylesheet": { "source_id": "audio-style" },
-  "state": { "time": 0, "audio": {} },
-  "buffers": [{ "source": { "source_id": "recording" }, "path": ["audio", "bytes"] }]
+  "state": { "time": 0 },
+  "data": { "audio": { "source_id": "recording", "as": "bytes" } }
 }
 ```
 
-`module` references a `text/javascript` source; optional `stylesheet` references
-`text/css`. Each reference is `{source_id, revision?}`. A buffer pairs its
-`source` with a `path` that inserts a DataView into initial `state`. Intermediate
-containers and array slots must exist (use null placeholders); object leaves may
-be absent. Paths cannot overlap or traverse prototype keys. The widget accesses
-these values through `model.get()`, without a Pages-specific input prop.
+`module` binds a `text/javascript` source, and is the only required field.
+`stylesheet` binds `text/css`, and `imports` binds up to 16 names to JavaScript
+sources. `state` holds initial JSON values, and `data` binds up to 32 sources to
+model keys; one key is in at most one of them. A `data` key holds a file object,
+a `DataView` with `as: "bytes"`, or the parsed value with `as: "json"`.
+`persistence` declares the `state` keys stored in the Page's `pages.state`
+document ([shared/view-state.ts](shared/view-state.ts)).
 
-Optional `models` maps child IDs to definitions with the same `module`,
-`stylesheet`, `state` and paired `buffers` fields. Use `"anywidget:<id>"`
-references in state and the standard `host.getWidget()` / `host.getModel()` APIs.
-The root ID is `root`; child IDs are unique safe names other than `root`.
-There are at most 32 models, 32 buffers per model and 32 distinct source-version
-references. Equal references share one byte transfer; following and pinned
-references stay distinct. The complete spec is bounded by 64 KiB.
+Optional `models` maps up to 31 child ids to definitions with their own
+`module`, `stylesheet`, `state` and `data`. Reference one as `"anywidget:<id>"`
+in state and resolve it with `host.getWidget()` or `host.getModel()`. The root's
+id is `root`. A view binds at most 32 distinct modules and stylesheets, and its
+spec is at most 64 KiB.
 
-The Pages adapter (`shared/module-view.ts`) compiles these references to the
-output-frame library's existing named-byte envelope. `viewDependencies` provides
-the inventory used by admission, view summaries and renderer subscriptions.
-The host checks each source, retained pin and module/CSS media type before
-saving; the renderer rechecks types when following a changed source. The stored
-view accepts no `data` alias map. The AFM API and iframe transport are unchanged.
+`compileModuleView` ([shared/module-view.ts](shared/module-view.ts)) checks a
+spec and lists its bindings. `viewDependencies` provides that inventory to
+admission, view summaries and renderer subscriptions. The host checks each
+source, retained pin and media type before saving; the renderer rechecks types
+when following a changed source.
 
 Upload ESM, CSS, WAV (`audio/wav`), JSON (`application/json`), CSV (`text/csv`), arbitrary binary (`application/octet-stream`)
 or Parquet with a new source ID and name, or write ESM, CSS, JSON or CSV up to 256 KiB as `set_source` `text` with its `media_type` and no upload (Sources document, above). Use `set_source` for an existing asset or a refresh. ESM, CSS, WAV and generic
@@ -2543,43 +2548,34 @@ revisions, fetches authorized assets, verifies types, sizes and hashes, and
 transfers only those bytes to the separate output origin. The frame's lifetime
 follows the view's code: its media type, spec, catalog revision, and the asset
 of each module, stylesheet and import. A change to any of them destroys the
-frame and starts fresh from initial state. A followed buffer source that moves
-to a new asset stays in the mounted frame when the widget listens with
-`model.on("change:<key>", …)` on a key that holds its path: Pages loads the new
-bytes and sets that key, so the listener fires and local state is kept. A
-widget with no such listener is mounted again with the new bytes. A title change
+frame and starts fresh from initial state. A followed data source that moves to
+a new asset stays in the mounted frame when the key's model has a
+`change:<key>` or `change` listener: the key takes the new value, the listener
+fires and local state is kept. A view with no such listener is mounted again.
+A title change
 relabels the view in place, and a rewrite that changes only the view's
 revision or writer does nothing visible
 ([viewer/module-view.ts](viewer/module-view.ts) `planChange`). A data
 change that fails to load leaves the frame and its earlier data in place and
-says so beside the view. Local
-interactions are neither shared nor persisted; agents cannot observe them.
-`save_changes()` is callable and local-only. `send()` throws a descriptive
-no-backend error; `msg:custom` subscriptions are accepted but receive no backend
-messages. Python-dependent widgets require adaptation. This is an AFM host,
-not a Jupyter kernel/comm manager or an importer of arbitrary ipywidget bundles.
+says so beside the view. `save_changes()` publishes the changed root keys that
+`persistence` declares; every other key stays in the frame. `send()` warns once
+and delivers nothing.
 
 The reusable `@nteract/output-frame` package owns the sandbox, versioned
 MessagePort handshake, binary transport, local model registry, factory,
-initialization, exports, multi-view rendering and teardown. Async initialization
-has a 10-second timeout; failed instances do not retry within that mount.
+initialization, exports, multi-view rendering and teardown. A child model's
+initialization has a 10-second timeout; the entry's is bounded by the mount's
+startup limit. Failed instances do not retry within that mount.
 Each asset is at most 5 MiB, and the total is 32 MiB. Stored JavaScript and CSS
 are served from Pages as octet-stream attachments with `nosniff`.
 
 Pages supplies resolved light/dark theme and semantic design tokens; updates
 preserve local widget state. The shell provides responsive layout and base
 styles for native controls. It has network access, but no Page credentials,
-asset-fetch proxy, page writes, kernel messages or microphone capture. ESM must
-be self-contained or use absolute HTTPS imports. Frameworks can be bundled into
-an AFM; Pages does not provide a React/shadcn runtime or Tailwind compiler.
-See [the package guide](../../packages/output-frame/README.md).
+asset-fetch proxy, page writes, kernel messages or microphone capture. See
+[the package guide](../../packages/output-frame/README.md).
 
-The v2 type replaces the preproduction `application/vnd.nteract.anywidget.v1+json`
-alias-based envelope. Old experimental views are unsupported until explicitly
-rewritten with v2 spec and their observed view revision. There is no legacy
-renderer or automatic content conversion; Pages and their assets are not reset.
-The authoring format's version is independent of the frame path and the port
-protocol. The output host serves a fixed bootstrap at the frame path, and the
+The output host serves a fixed bootstrap at the frame path, and the
 viewer sends the frame runtime from its own build; see the
 `@nteract/output-frame` README. The shell deployment remains separate from
 Pages and the notebook output host.
@@ -2719,16 +2715,15 @@ A pinned revision is checked against `history` because it holds the asset of
 each revision it keeps; a source keeps its newest 50.
 
 Before the slot, set_view reads the text of an executable view's modules (the
-entry and each import, or an anywidget's modules) at the versions the view
+entry, each import and each child model's module) at the versions the view
 binds and lexes their imports ([worker/view-imports.ts](worker/view-imports.ts),
 [shared/module-imports.ts](shared/module-imports.ts)). A view can use the
 host's libraries (`/llms/libraries.txt` or `read_page` with `views: true` / `view_id`): every save of an executable view
 records the host's `catalog_revision`. A
 module view's static import that can't load is the refusal above. An
-`import("…")` with a literal that can't load, a module the lexer can't parse,
-and every finding for an anywidget view are warnings on the edit
-(`unresolved_dynamic_import`, `module_unparsed`, `unresolved_import`), stored
-with the receipt. The first import warning of a view says what the view can
+`import("…")` with a literal that can't load and a module the lexer can't parse
+are warnings on the edit (`unresolved_dynamic_import`, `module_unparsed`),
+stored with the receipt. The first import warning of a view says what the view can
 import; the others don't repeat it.
 
 One write's check reads each asset once, waits 5 seconds on module bytes in
@@ -2911,6 +2906,268 @@ content.
 
 Trash and restore keep the views. Permanent deletion deletes every listed
 view's document with the Page's, then the `host/view/` keys.
+
+## Live tables
+
+A live table is typed columns and rows with stable ids. Each one is a Durable
+Object of its own, class `LiveTable` ([worker/table-host.ts](worker/table-host.ts)),
+with its rows in that object's SQLite
+([worker/table-store.ts](worker/table-store.ts)). No Automerge document holds
+them. A table has up to 64 columns, 10,000 rows, 1 MB a row and 16 MiB of cells
+([shared/tables.ts](shared/tables.ts) `TABLE_LIMITS`).
+
+A column's type is `text`, `markdown`, `number`, `date`, `url`, `tag` or
+`checkbox`. An empty cell isn't stored. Rows and columns are ordered by
+fractional positions, so inserting one rewrites no other.
+
+| SQLite table | Holds |
+| --- | --- |
+| `meta` | Title, the count of edits (`seq`), row count, bytes, and where the table is in its [life](#table-life), with its owner |
+| `columns`, `rows` | The table now, a row's cells as one JSON value |
+| `log`, `log_parts` | Each edit: who, when, and every value before and after |
+| `receipts` | The answer each nonce got |
+| `places` | Its home and the Pages that show it |
+
+Agents write tables and people read them. A Page shows one with a dataframe or a
+view that names the `table_id` where it would name a source
+([Tables as data](#tables-as-data)), so a Page's body has no block of its own for
+them. The same table can be on several Pages, and is a page of its own at
+`/t/<table_id>`, with its history and undo.
+
+### Table access
+
+A table belongs to one Page, its **home**: the content of the Project it was made
+in, or its own Page when that is in no Project. The home's people are the table's.
+The table's object keeps no access list. It asks the home's host at
+`/internal/table-access`, with the caller's own credentials, on every request.
+
+A table never leaves its **root**: the Project its home is in, or its owner's Pages
+in no Project when its home is one of those. Another Page in that root can show the
+table, and its readers see it there, live and read-only. A Page outside it can't,
+whoever asks, the owner included. So someone removed from a Project, or from the
+organization it is shared with, has no Page of their own that still shows its
+tables.
+
+The object records which Pages show the table, and asks one only when the request
+names it (`page_id`, or `page` on the feed). So a request asks two Page hosts at
+most, however many Pages show the table.
+
+| | Home reader | Home editor | Reader or editor of a Page that shows it | Owner of the home |
+| --- | --- | --- | --- | --- |
+| Read rows and history | Yes | Yes | Yes, by naming that Page | Yes |
+| Edit and undo | No | Yes | No | Yes |
+| Open `/t/<table_id>` | Yes | Yes | No | Yes |
+| Show it on another Page of its root they can edit | No | Yes | No | Yes |
+| Delete it | No | No | No | Yes |
+
+- `#homeFor` in [table-host.ts](worker/table-host.ts) picks the home when the table
+  is made, and it never changes. The owner's Catalog says which Project the Page is
+  in. Someone who can edit the Page and not its Project makes a table whose home is
+  the Page.
+- `#inRoot` compares the two Pages' places in the owner's Catalog
+  (`/internal/location`), which has only that account's Pages. It is asked when the
+  table is put on a Page, and again when someone reads the table through that Page.
+  An answer is used for five seconds. A Page moved out of the root stops showing the
+  table to new reads then, and to open tabs when their lease ends. Moved back, it
+  shows the table again. A Catalog that can't answer lets nobody in through that
+  Page, and the home's people go on.
+- Showing a table outside its root is refused with `403 table_outside_project`.
+- Showing a table takes edit access to it and to the Page. It holds for
+  `insert_node`, `set_view`, "Show it to them" and `/api/tables/<id>/place`. An `edit_page` that
+  would show a table its caller can't edit is refused whole.
+- A Page shows a table while the object has it recorded **and** the Page's content
+  has a dataframe or a placed view that reads it. A dataframe alone, as after a
+  paste, gives nobody anything: someone who can edit the table sees a notice with a
+  button to show it ([table-bar.ts](viewer/table-bar.ts)).
+- An agent's `delete_node` that removes the last of them also takes the Page off the
+  record, and the receipt lists the table in `unshared_tables`. Editing the Page is
+  enough to do it. Every open socket closes, so each is admitted again.
+- Deleting it in the browser ends the view within a minute and leaves the
+  record, so undo brings it back.
+- A caller with no access is told what a caller naming no table is told:
+  `404 table_not_found`. A host that can't answer gives `503 table_unavailable`,
+  unless the other one settles it.
+
+### Tables as data
+
+A view's `data`, or a dataframe's `binding`, can name a table's id where it would
+name a source: `{"source_id": "tbl_…"}`, with no `revision` and no `as`. The table
+isn't in the sources document. [table-source.ts](viewer/table-source.ts) gives
+`PageSourceStore` its versions, one for each `seq`, from the rows the tab's feed
+already holds, so an edit downloads nothing more. A burst of edits makes at most
+two versions a second, and the last always arrives.
+
+| Reader | What it gets | On an edit |
+| --- | --- | --- |
+| JavaScript view | A file whose `parquet()` gives the rows (`useData` reads it) | `change:<name>`; the frame stays |
+| Vega-Lite chart | A `ColumnSet` | The drawn chart takes the rows (`update` in [vega-chart.ts](viewer/vega-chart.ts)) |
+| Dataframe | Arrow for Sift, without `row_id` ([table-arrow.ts](viewer/table-arrow.ts)) | Sift replaces its rows and keeps sort, filters and place |
+
+A table read this way is shown on the Page: `tablesOn` in
+[page-tables.ts](worker/page-tables.ts) counts dataframes, and the views that have
+a node there. Writing the binding takes edit access to the
+table, checked by `placeInsertedTables` before the edit as for `insert_node`.
+
+A picture of such a view isn't kept (`capture-figure.ts`), since it would be stale
+at the next edit. A render link has no table feed, so it can't draw one.
+
+### Many people on one table
+
+Everyone who opens a table at one version gets the same frames, so the object builds
+them once and keeps them up to 4 MiB (`#wholeTable`). A change is serialized once and
+sent to every socket. A tab that comes back, or renews its lease, names the `seq` it
+holds and gets only what it missed.
+
+### A Project's tables
+
+`list_pages` with a `project_id`, outside Trash, gives each Page that has some a
+`tables` list, `[{ table_id, title }]`: the tables that are on it, by title. A
+table on several Pages is in each one's list. The Project's Pages line, its rail
+and its listing show each table once, with its Page or how many Pages of the
+Project it is on, and link to `/t/<table_id>`. A Project's own content isn't one
+of its Pages, so a table that no Page shows isn't in this list. `read_table` with
+the `project_id` names every table that belongs to the Project.
+
+The names come from the D1 table `pages_catalog_page_tables`
+([table-index.ts](worker/table-index.ts)), a projection of each table's title, home
+and `places`. Only tables whose home is in the listed Project are named. The table's object reports a change after its answer. When D1 didn't
+take it, the object's alarm sends it again a minute later. A table made before this projection, or
+under another `PAGES_CATALOG_INDEX` label, is listed once it is next used. Rows
+are read only for Pages the listing has checked the caller can open. `tables` is
+left out when the index is off or D1 can't answer.
+
+### Table life
+
+[table-lifecycle.ts](worker/table-lifecycle.ts) is the state machine:
+
+```text
+absent -> creating -> live -> releasing -> deleted
+              \-> releasing -> absent      (refused by the Page, or abandoned)
+```
+
+A create takes a slot in the owner's Catalog, has the Page record the table
+(`host/table/<table_id>` in the Page host), then writes the rows. One that stops
+partway can be sent again under its nonce. If nobody does, the table's alarm gives
+the slot back after two minutes.
+
+When a Page is permanently deleted, its host tells every table it recorded. A
+table whose home that was deletes its rows, log, receipts and places in one
+transaction, then gives its slot back. Trash tells nobody, so a restored Page has
+its tables. Both halves finish without being asked again: the Page host arms an
+alarm before its deleted record is stored, and the table arms one until the
+Catalog has confirmed. After its home is purged a late edit gets
+`404` and the create sent again gets `410 table_deleted`. A table never records a
+Page that was deleted while it was being put there.
+
+`purge_page` and `delete_project` previews include `live_tables` when applicable.
+`deleted` names the tables that belong there, by `table_id` and `title`.
+`staying` names those only shown there.
+Both lists are capped. Show `deleted_total`, `staying_total` and `unchecked_total`
+(tables that couldn't be checked). The token binds the tables that go and those
+that couldn't be checked. A changed set requires a new preview.
+
+The table owner can also delete it permanently everywhere with `delete_table`
+(`table_id`) or `POST /api/tables/<id>/delete`. Both require write scope.
+Other readers and editors get `403 table_delete_forbidden`. Send `action:"preview"`
+and show the person `title`, `row_count` and `page_count`. Only after they agree,
+send `action:"confirm"` with the unchanged `preview_token` and a new `nonce`.
+The ten-minute token binds the owner, table ID, title and set of Pages, not row
+edits. On `409 purge_preview_invalid`, preview again and get fresh consent.
+An identical retry returns the same `{ ok: true, table_id, deleted: true }`.
+The owner and readers of a Page it was on get `410 table_deleted` on reads;
+others get `404`. Deletion leaves the Page blocks in place.
+
+### Table limits
+
+An account may own as many live tables as Pages. The limit is the account's
+[Page limit](#page-quotas), resolved by the same rules, and the two are counted
+apart. The owner's Catalog holds one `table/<table_id>` key for each table and
+counts them when one is made ([table-slots.ts](worker/table-slots.ts)). Its queue
+runs one request at a time, so concurrent creates can't pass the limit. At the
+limit a create gets `409 table_quota_exceeded` with `limit` and `count`, or
+`409 table_owner_quota_exceeded` with `limit` alone on someone else's Page. A
+limit of 0 stops new tables. No limit deletes or hides a table.
+
+Every edit that isn't a replay of a recorded nonce is charged to a rate limit in
+the table's object: 120 at once and then 5 a second for each person, and 240 and
+20 for the table. Past it an edit gets `429 table_rate_limited` with
+`retry_after_ms`.
+
+The rows an edit writes have a limit too, since Cloudflare bills each one: 10,000
+at once for each person and table, given back evenly over a minute
+([table-row-budget.ts](worker/table-row-budget.ts)). Only rows that change count,
+including every row that loses a cell to a deleted column. Past it an edit writes
+nothing and gets the same `429 table_rate_limited`. Undo has an allowance of its
+own, the same size, so a person can take back what their agent just did. The
+count is kept in the table's SQLite, so it outlasts an unloaded object.
+
+### Whole tables
+
+`GET /api/tables/<table_id>/rows.parquet` and `/rows.arrow` return every row, in
+display order, to anyone who can read the table: ZSTD Parquet, or an Arrow IPC
+stream. The gateway asks the table's object for its rows and encodes them with
+Sift's WASM ([table-columnar.ts](worker/table-columnar.ts)), so a large download
+doesn't hold up edits.
+
+- `row_id` comes first, then each column under its name. A repeated name, or one
+  that is `row_id`, gets a number: `score`, `score_2`.
+- `number` is Float64 and `checkbox` is Boolean. `text`, `markdown`, `url` and
+  `tag` are strings. An empty cell is null.
+- `date` is Date32, or a UTC timestamp in milliseconds when any cell in the column
+  has a time. A time without a zone is read as UTC.
+- The `ETag` names the last edit. `If-None-Match` with it answers `304`, and no
+  rows are read or encoded.
+- A table with over 8 MiB of cells answers `413 table_too_large`. The Worker holds
+  the rows and their encoding at once, within its 128 MB.
+
+### Table writes
+
+Every write is one request, checked by `prepareTableMutation`: `title`, `columns`,
+`delete_columns`, `upsert_rows`, `patch_rows` and `delete_rows`, up to 2,000 rows. One request is one SQLite transaction, applied
+whole or refused whole. Rows it doesn't name are not touched.
+
+- Agents call `edit_table` with a `nonce`. Without a `table_id` it makes a table,
+  whose id is a digest of the caller and the nonce, so a retry finds the first.
+- The browser's undo posts to `/api/tables/<table_id>`, which takes the same
+  request without a nonce.
+- A row in `patch_rows` may carry `expected`: values its writer last saw, in any
+  column of the row. The host refuses the request with `409 cell_changed` and the
+  cell's `current` value when a cell holds neither the expected value nor the new
+  one.
+- `undo` with the `seq` of a logged edit writes its values back as a new edit, so
+  an undo can be undone. A value, row or column that someone has changed since
+  stays, and `kept` counts those.
+
+The log keeps the last 5,000 edits, up to 32 MiB of them, and drops the oldest
+first. A full log never refuses an edit. A table write doesn't move any Page's
+revision, and rows aren't in Page search.
+
+Agents read with `read_table`, which filters, sorts, picks columns and limits.
+Rows named by `row_ids` are looked up; any other query reads every row. An answer
+stops at 128 KiB and says where to continue.
+
+### Tables in the browser
+
+A tab holds each table it shows through a read-only WebSocket,
+`/api/tables/<table_id>/live` ([viewer/table-feed.ts](viewer/table-feed.ts)). The
+object sends the whole table once, then each change. A socket is admitted for 60
+seconds. The tab opens the next before that, naming the last edit it holds, and
+gets only what it missed. So someone whose access is removed stops getting
+changes within a minute. What it missed is sent as the table is now: the cells,
+rows and columns touched since that edit, with their present values, and the ids
+of those deleted. A value that has since been overwritten or deleted is never
+sent, since the reader may not have had access while it was there. Nor is it in
+an answer or a refusal. An undo can put it back in the table.
+
+The history list names the rows of an edit that touched up to three, by what
+their heading cell says now. A row since deleted is listed only for someone who
+can edit the table, under the name it had when it was deleted: they could undo
+the deletion and read it.
+
+The rows are for reading: a dataframe draws them in Sift, where sorting, filters and
+column changes are each reader's own. Text cells show their source text, Markdown
+included. A person who can edit the table can undo an edit from the history on the
+table's own page.
 
 ## Authorization
 
@@ -4932,6 +5189,9 @@ the point of refusal:
 | `400 table_column_mismatch` | `insert_markdown` after a table row has a cell count different from the table's header width (passage edits guarded past a changed revision refuse deleted rows with `409 target_structure_changed`; unguarded native CRDT merges from a browser typing into a concurrently deleted row keep the typed text in the preceding row, matching top-level `delete_node`) |
 | `400 replace_match_too_large` | `replace_match` change exceeds diff budget with no unique-word split point |
 | `400 invalid_comment_selector` | Comment action on missing thread, message, or block (`thread_ids` batch adds `not_found_thread_ids`) |
+| `409 table_quota_exceeded` / `409 table_owner_quota_exceeded` | The account that would own a new live table is at its limit; carries `limit`, and `count` for the owner (see [Table limits](#table-limits)) |
+| `403 table_outside_project` | A live table was put on a Page outside the Project, or the loose Pages, it belongs to |
+| `429 table_rate_limited` | Too many edits, or too many rows written, to one live table; `retryable: true` with `retry_after_ms` |
 | `409 page_quota_exceeded` / `409 trash_capacity` | Account or Trash at capacity; both carry `limit` and `count` (see [Page quotas](#page-quotas)) |
 | `503 page_busy` | Page hit celld's per-cell request limit or Cloudflare overload (`retryable: true`, `retry_after_ms`) |
 | `503 page_transient_failure` | Transient Cloudflare error between gateway and object (retryable when request is safe to repeat) |
@@ -4970,7 +5230,7 @@ MCP vs. HTTP error mapping:
 Every tool declares all four MCP annotation hints, and `tool()` refuses one that
 doesn't, because clients read an absent hint as destructive and open-world.
 Reads are read-only. Keyed writes are idempotent and not destructive: edits stay
-in Automerge history. `delete_page`, `purge_page` and `delete_project` are destructive; Trash is
+in Automerge history. `delete_page`, `purge_page`, `delete_table` and `delete_project` are destructive; Trash is
 reversible, but it revokes every collaborator's access until restored.
 `create_page_asset_upload` is an ordinary write (it
 needs write scope). It is open-world, because with `file` it downloads the
@@ -5290,7 +5550,7 @@ projecting, so members may not find the Page until its title projects again
 
 `purge_page` is a two-step owner operation on a trashed Page. `action:"preview"`
 returns the title, comment count, collaborators who lose access, pending
-invitations, and an HMAC-signed `preview_token` valid for ten minutes. The token
+invitations, any `live_tables` that go or stay, and an HMAC-signed `preview_token` valid for ten minutes. The token
 binds the owner, current heads, ACL, and lifecycle revision; any change
 invalidates it. Confirmation rechecks the live heads and record in the same
 synchronous step that tombstones the Page. While trashed, the policy refuses
@@ -5620,11 +5880,11 @@ Library navigation, grouping, drafts, and view modes:
 | --- | --- | --- |
 | `list_projects` | `project_id?`, `cursor?`, `limit?` | Without `project_id`: Projects (`page_count` on owned ones) + `next_cursor`; with `project_id` (host `get_project`): `project_id`, `title`, `description`, `revision`, `role`, `owner`, `url`, `document_id` |
 | `manage_project` | `action` (`create` or `update`), `project_id` & `expected_revision` (update), `title?`, `description?`, `nonce` | `create` (host `create_project`): new Project + `document_id`; `update` (host `update_project`): updated Project or `superseded` |
-| `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, `preview_token`; confirm: `{ project_id, deleted: true }` |
+| `delete_project` | `project_id`, `action` (`preview` or `confirm`), `preview_token` (confirm), `nonce` (confirm) | preview: `title`, `collaborators`, `pending_invitations`, `comment_count`, optional `live_tables`, `preview_token`; confirm: `{ project_id, deleted: true }` |
 | `get_access` | `page_id` or `project_id` (never both; `pages:share`) | effective access, `revision`, `members`, `invites`, domain/org options (host `get_page_access` / `get_project_access`) |
 | `manage_access` | `page_id` or `project_id` (never both), `action`, `expected_revision`, `nonce`, action fields (`pages:share`) | updated sharing roster (host `manage_page_access` / `manage_project_access`) |
 | `create_page` | adds `project_id?`, `parent_id?` | adds `project_id`, `parent_id` (`null` at the top level) |
-| `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; never the content document |
+| `list_pages` | adds `project_id?`, `parent_id?` (`null` = top level), `kind?` | owned rows add `project_id`, `parent_id`, `position`; with a `project_id`, Pages with [live tables](#a-projects-tables) add `tables`; never the content document |
 | `read_page` and every other tool taking `page_id` | `project_id` in place of `page_id` addresses the Project's content (exactly one; both is `invalid_arguments`) | adds `kind` (`page` or `project`), `project_id`, `parent_id`, `breadcrumbs`; content reads carry its `page_id` (= `document_id`) |
 | `move_page` | `page_id`, `parent_id`, `position?`, `nonce` | `page_id`, `project_id`, `parent_id`, `position`, `location_revision`, `descendants`, `trashed_descendants` |
 
@@ -5865,6 +6125,7 @@ being created or in Trash, is refused with `project_not_empty`; deleting a
 Project never deletes a Page. It follows `purge_page`'s two steps.
 `action:"preview"` reserves nothing and returns the Project's title,
 collaborators, pending invitations, its content's comment count and heads,
+any `live_tables` its content takes or leaves elsewhere,
 and a `preview_token` the Space signs, valid for ten minutes. The token binds
 the owner, the Project's revision and ACL, and the heads of the content and of
 its comments document.
@@ -6165,8 +6426,7 @@ earlier build is redrawn on its owner's next visit.
 The rasterizer can't read a view's sandboxed output frame, so a view reaches
 the picture as a PNG the frame draws itself. A chart mounts its frame in the
 owner's own document, asks it for a snapshot (`OutputHandle.snapshot`), and
-shows the PNG as an `<img>` in the card. An executable view (a module or
-anywidget view) draws its title as a caption by default. A caller of
+shows the PNG as an `<img>` in the card. An executable view draws its title as a caption by default. A caller of
 `readOnlyPageConfig` opts in by passing `snapshotRasterizer`, a function that
 resolves with the frame rasterizer's text
 ([frame-rasterizer.ts](viewer/frame-rasterizer.ts), built into

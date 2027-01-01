@@ -1,3 +1,4 @@
+import { validTableId } from "../shared/tables.ts";
 import { isExecutableView } from "../shared/output-view.ts";
 import { MODULE_FIELDS } from "../shared/module-view.ts";
 import { computeStateSince } from "../shared/view-state.ts";
@@ -212,11 +213,6 @@ export function validateViewOperation(rawOp: unknown): ValidatedViewOperation {
   if (!Object.hasOwn(fields, "media_type")) {
     // `module` makes a JavaScript view and `spec` a Vega-Lite chart. A
     // `view_type` may say which, and must agree.
-    if (view_type === "anywidget")
-      fail(
-        "invalid_view",
-        'A widget is a JavaScript view: send its fields beside view_id, as {"module":{"source_id":"widget"},"state":{"count":0}}, with no view_type or spec. Bind each buffer as data, {"clip":{"source_id":"clip","as":"bytes"}}.',
-      );
     if (view_type !== undefined && !["module", "vega-lite"].includes(view_type as string))
       fail("invalid_view", "view_type is module or vega-lite; omit it.");
     const isModule = fields.module !== undefined;
@@ -394,6 +390,18 @@ export function checkViewBindings(
   sourcesDoc: SourcesDoc | A.Doc<SourcesDoc> | null | undefined,
 ): ViewRecord | undefined {
   for (const { source: binding, location, mediaType } of viewDependencies(op)) {
+    // The gateway has checked that the caller may show the table here
+    // (worker/table-tools.ts placeInsertedTables).
+    if (validTableId(binding.source_id)) {
+      if (mediaType || binding.revision !== undefined)
+        fail(
+          "invalid_view",
+          mediaType
+            ? `${location} must be ${mediaType}, and "${binding.source_id}" is a live table.`
+            : `${location} pins a revision, and a live table has only its rows now. Leave revision out.`,
+        );
+      continue;
+    }
     let source: SourceRecord;
     try {
       source = readSource(sourcesDoc, binding.source_id);

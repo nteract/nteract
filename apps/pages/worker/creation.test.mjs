@@ -76,14 +76,14 @@ for (const fault of ["metadata", "flush", "final-sync"]) {
         body: JSON.stringify({
           page_id: pageId,
           title,
-          markdown: `# ${title}\n\nOriginal content\n\n4. Fourth step`,
+          markdown: `# ${title}\n\nOriginal content\n\n4. Fourth step\n\n[View: daily]`,
         }),
       });
     assert.equal((await page.run(request())).status, 500);
     const receipt = structuredClone(page.metadata.createdReceipt);
     assert.deepEqual(
       receipt.warnings.map(({ code }) => code),
-      ["title_too_long", "opening_heading_repeats_title", "list_numbers_reset"],
+      ["title_too_long", "opening_heading_repeats_title", "list_numbers_reset", "placeholder_text"],
     );
     assert.equal(receipt.title, title);
     const [tooLong, opening, lists] = receipt.warnings;
@@ -95,7 +95,8 @@ for (const fault of ["metadata", "flush", "final-sync"]) {
     const key = Object.keys(doc.blocks)[0];
     assert.deepEqual(receipt.nodes, nodeAddresses(doc, key));
     assert.equal(receipt.node_id, undefined);
-    assert.equal(receipt.nodes.length, 3);
+    assert.equal(receipt.nodes.length, 4);
+    assert.equal(receipt.warnings[3].node_id, receipt.nodes[3]);
     assert.equal(opening.node_id, receipt.nodes[0]);
     const recordedCreation = await storage.get("host/creation");
     assert.deepEqual(

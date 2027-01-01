@@ -478,12 +478,12 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   },
   "wrapped-component": {
     name: "A component inside a link or formatting",
-    advice: "Pages components can't be linked or formatted. Put the tag outside the formatting.",
+    advice: 'Keep the tag outside links and formatting. Use weight="bold" on Stat or Text.',
   },
   "invalid-component": {
     name: "A component with a missing, unknown or invalid attribute",
     advice:
-      'Use <Sparkline source="runs" column="pass" /> or <Stat source="runs" column="pass" agg="mean" />, where source is a source_id on this Page, or escape < as \\<.',
+      'Use <Sparkline source="runs" column="pass" /> or <Stat source="runs" column="pass" agg="mean" />, where source is a source_id on this Page, or <Stat channel="demo.count" /> or <Text channel="demo.team" /> for shared values. To write literal text, escape < as \\<.',
   },
   "empty-link": {
     name: "A link with no text",
@@ -502,7 +502,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

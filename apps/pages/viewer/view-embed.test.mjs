@@ -120,8 +120,11 @@ function mountInProcess(container, input) {
             },
           };
         },
-        on() {},
+        on(event, listener) {
+          listeners.set(event, listener);
+        },
       };
+      const listeners = new Map();
       const host = {
         getContext: () => options.hostContext,
         onContextChange: () => () => {},
@@ -149,7 +152,10 @@ function mountInProcess(container, input) {
       return {
         frame: target,
         setHostContext() {},
-        setData() {},
+        setData(name, file) {
+          options.files[name] = file;
+          listeners.get(`change:${name.slice("data/".length)}`)?.();
+        },
         snapshot: async () => null,
         destroy() {
           controller.abort();
@@ -598,9 +604,10 @@ test("an embed draws its view, redraws on a new source version, and shows its se
     const bars = () => root.querySelectorAll(".pages-view-chart path[role='graphics-symbol']");
     await until(() => bars().length === 3, "three bars");
 
-    // An agent points the source at a new asset: the chart redraws from it.
+    // An agent points the source at a new asset: the drawn chart takes its rows.
     doc$.next(sources.set("sales", asset("b")));
     await until(() => bars().length === 2, "two bars from the new asset");
+    assert.equal(root.querySelector(".pages-view-chart figure.pages-chart"), figure);
     assert.equal(
       root.querySelectorAll("figure.pages-chart:not(.pages-view-placeholder)").length,
       1,

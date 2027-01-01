@@ -886,6 +886,8 @@ export class Space {
         comment_heads: comment_heads && [...comment_heads].sort(),
         acl: record.acl ?? null,
         revision: record.revision ?? 0,
+        // The live tables that go with the content (page-tables.ts tablesBinding).
+        ...(typeof args.content_tables === "string" && { tables: args.content_tables }),
       });
     // What the Catalog read from the content's Page host: its lifecycle
     // revision, and the heads of the content and its comments document. Both

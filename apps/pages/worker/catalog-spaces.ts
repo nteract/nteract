@@ -650,7 +650,8 @@ export async function spaceDeletionRefusal(
   throw spaceNotFound();
 }
 
-/** What the owner's content document holds now: its heads and discussion. */
+/** What the owner's content document holds now: its heads, its discussion and
+ * the live tables that go with it. */
 export function contentImpact(host: CatalogSpacesHost, request: Request, documentId: string) {
   return host.env.PAGES.getByName(documentId).fetch(
     forwarded(request, CONTENT_IMPACT_PATH, { page_id: documentId }),
@@ -666,7 +667,15 @@ export async function previewSpaceDeletion(
 ) {
   const content = await contentImpact(host, request, entry.document_id);
   if (!content.ok) return content;
-  const { revision, heads, comment_heads, comment_threads, comment_count } = await content.json();
+  const {
+    revision,
+    heads,
+    comment_heads,
+    comment_threads,
+    comment_count,
+    live_tables,
+    content_tables,
+  } = await content.json();
   const response = await host.env.PROJECTS.getByName(entry.space_id).fetch(
     forwarded(request, "/internal/space/delete", {
       space_id: entry.space_id,
@@ -674,6 +683,7 @@ export async function previewSpaceDeletion(
       content_revision: revision,
       heads,
       comment_heads,
+      content_tables,
     }),
   );
   if (!response.ok) return response;
@@ -683,6 +693,7 @@ export async function previewSpaceDeletion(
     ...space,
     comment_threads,
     comment_count,
+    ...(live_tables && { live_tables }),
     preview_token,
     preview_expires_at,
   });
@@ -748,12 +759,13 @@ export async function runDeletionEffect(
         run.reply = content;
         return { type: "closed", ok: false, refusal: "space" };
       }
-      const { revision, heads, comment_heads } = await content.json();
+      const { revision, heads, comment_heads, content_tables } = await content.json();
       const closed = await space({
         step: "close",
         content_revision: revision,
         heads,
         comment_heads,
+        content_tables,
         preview_token: intent.previewToken,
       });
       if (!closed.ok) {

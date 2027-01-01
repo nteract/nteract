@@ -1,5 +1,6 @@
 import { compileModuleView } from "./module-view.ts";
 import { isExecutableView } from "./output-view.ts";
+import { validTableId } from "./tables.ts";
 
 export type PagesSourceBinding = import("../types/pages.d.ts").PagesSourceBinding;
 export type ViewDependencyRef = {
@@ -13,6 +14,17 @@ export type ViewRecordLike = {
   spec?: unknown;
   data?: Record<string, PagesSourceBinding>;
 };
+
+/** The live tables a view reads. None for a view this build can't read. */
+export function viewTables(view: ViewRecordLike): string[] {
+  try {
+    return viewDependencies(view)
+      .map(({ source }) => source.source_id)
+      .filter(validTableId);
+  } catch {
+    return [];
+  }
+}
 
 /**
  * One dependency inventory for admission, reads and renderer subscriptions.

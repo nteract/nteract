@@ -483,6 +483,41 @@
   color: var(--muted-foreground);
   font-weight: 500;
 }
+/* A live table's frame (viewer/table-bar.ts). */
+.wordgard-dataframe-header .wordgard-table-link {
+  display: inline-grid;
+  flex-shrink: 0;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+}
+.wordgard-dataframe-header .wordgard-table-link[hidden] {
+  display: none;
+}
+.wordgard-dataframe-header .wordgard-table-link svg {
+  width: 16px;
+  height: 16px;
+}
+.wordgard-dataframe-header .wordgard-table-link:hover {
+  background: var(--accent);
+  color: var(--foreground);
+}
+.wordgard-table-note {
+  margin: 0;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.wordgard-table-note button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--foreground);
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
 /* Touch: the title row is the table's tap target. */
 @media (pointer: coarse) {
   .wordgard-dataframe-header {
@@ -2006,16 +2041,29 @@ wg-content sup[data-footnote-id]::after {
 
 /* Trusted inline components (wordgard-components.ts). A sparkline's box is
  * fixed, so its data arriving moves nothing. */
+.pages-component[data-weight="bold"] {
+  font-weight: bold;
+}
+.pages-component[data-weight="normal"] {
+  font-weight: normal;
+}
 .pages-component-figure {
   display: inline-block;
+}
+.pages-component-figure[data-component="Stat"] {
   font-variant-numeric: tabular-nums;
+}
+.pages-component-figure[data-component="Text"][data-state="drawn"] {
+  display: inline;
+  unicode-bidi: isolate;
+  overflow-wrap: anywhere;
 }
 .pages-component-figure[data-component="Sparkline"] {
   width: 5em;
   height: 1em;
   vertical-align: -0.12em;
 }
-.pages-component-figure[data-component="Stat"][data-state="waiting"] {
+.pages-component-figure:is([data-component="Stat"], [data-component="Text"])[data-state="waiting"] {
   width: 2.5em;
   height: 0.8em;
 }

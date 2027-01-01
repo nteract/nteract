@@ -30,6 +30,7 @@ import type { CommentInboxWriter } from "./comment-inbox-writer.ts";
 import { catalogIndexEpoch } from "./catalog-index.ts";
 import { readRegistration, requireRegistrationAccount, validPageId } from "./registration.ts";
 import type { DatasetSummaries } from "./dataset-summary.ts";
+import { shownTables, tableReleaseBounds, tablesBinding, type TableSurvey } from "./page-tables.ts";
 import type { PageActivity } from "./page-activity.ts";
 import {
   checkPurgePreview,
@@ -125,6 +126,9 @@ export interface PageLifecycleHost {
   dropViews(): void;
   deleteAssets(): Promise<unknown>;
   purgeConvertedRecords(): Promise<unknown>;
+  oweTables(): Promise<unknown>;
+  releaseTables(budgetMs?: number): Promise<unknown>;
+  surveyTables(): Promise<TableSurvey | null>;
   documentIds(): string[];
   loadDocument(): Promise<unknown>;
   watchContent(): Promise<unknown>;
@@ -278,6 +282,20 @@ export async function lifecycle(
     await host.withdrawListing?.();
     state = lifecycleState(host);
   }
+  if (event.type === "purgePreview" && state.name === "trashed") {
+    context.tables = await host.surveyTables();
+    state = lifecycleState(host);
+  }
+  let tables: TableSurvey | null = null;
+  if (
+    event.type === "purgeConfirm" &&
+    event.key === "fresh" &&
+    state.name === "trashed" &&
+    !isSuperseded(state, event)
+  ) {
+    tables = await host.surveyTables();
+    state = lifecycleState(host);
+  }
   if (
     event.type === "purgeConfirm" &&
     event.key === "fresh" &&
@@ -293,6 +311,7 @@ export async function lifecycle(
       doc,
       identity.principal,
       args.preview_token,
+      tablesBinding(tables),
     );
     // Verification awaited crypto and storage. Recheck the live document and
     // record in the same synchronous step that tombstones the Page. While
@@ -545,6 +564,12 @@ async function lifecycleEffect(
         host.commentInbox?.pump();
       }
       return;
+    case "oweTables":
+      await host.oweTables();
+      return;
+    case "releaseTables":
+      await host.releaseTables(tableReleaseBounds.purgeMs);
+      return;
     case "closePolicy":
       host.contentActivity?.stop();
       host.projectLease?.stop();
@@ -733,7 +758,9 @@ export async function lifecycleReply(
           metadata,
           doc,
           loadedPageValue(context.identity, "preview identity").principal,
+          tablesBinding(context.tables),
         )),
+        ...(context.tables && { live_tables: shownTables(context.tables) }),
       });
     }
     case "current":

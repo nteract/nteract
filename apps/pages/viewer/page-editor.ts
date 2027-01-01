@@ -5,6 +5,9 @@
 // scripts/build.mjs fails the build if app.js can reach the runtime.
 import * as A from "@automerge/automerge";
 
+// Here rather than in a chunk of its own, which would split the code it shares
+// with a Page into many (scripts/viewer-chunks.mjs HEADER_RULE_LIMIT).
+export { LiveTablePage } from "./LiveTablePage.tsx";
 export { prepareExecutableImage } from "./view-preloads.ts";
 export { watchDashboard } from "./dashboard-preview.ts";
 export { openPageWithRetry } from "./page-open.ts";

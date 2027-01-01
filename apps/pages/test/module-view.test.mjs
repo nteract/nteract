@@ -150,7 +150,6 @@ test("the fields pick the format, and a view_type may only agree", () => {
     [{ module: bind("code"), view_type: "vega-lite" }, /doesn't match module/],
     [{ spec, view_type: "module" }, /doesn't match spec/],
     [{ spec, view_type: "chart" }, /omit it/],
-    [{ spec: { module: bind("code") }, view_type: "anywidget" }, /A widget is a JavaScript view/],
     [{ spec, state: { a: 1 } }, /state belongs to a JavaScript view/],
     [{ module: bind("code"), files: {} }, /uses data/],
     [{ module: bind("code"), attrs: {} }, /insert_node takes type and attrs/],

@@ -76,7 +76,6 @@ import {
   inboxPosition,
   migrateCommentInbox,
   type InboxArrival,
-  type InboxStorage,
 } from "./user-comment-inbox.ts";
 import { webhookDeliveryMachine } from "./webhook-delivery-machine.ts";
 import { failureOf, type SendWebhook, type WebhookFailure } from "./webhook-transport.ts";
