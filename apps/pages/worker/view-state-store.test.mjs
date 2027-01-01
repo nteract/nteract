@@ -336,3 +336,68 @@ test("ViewStateStore skips unsupported format on boot and refuses writes", async
   );
   assert.deepEqual(await storage.get(VIEW_STATE_META_KEY), { format: 99, seq: 3 });
 });
+
+test("ViewStateStore.mutateBatch merges sequential sets/deletes and rolls back on failure", async () => {
+  const storage = new Storage();
+  storage.sync = async () => {};
+  const store = new ViewStateStore(storage);
+  const kA = channelStateKey("ch.a", 1);
+  const kB = channelStateKey("ch.b", 1);
+
+  // Set then delete a previously absent key -> net no-op, seq stays 0.
+  const noop = await store.mutateBatch({
+    items: [
+      { req: { channel: "ch.a", patch: { value: "tmp" } }, viewMeta: undefined },
+      { req: { channel: "ch.a", reset: ["value"] }, viewMeta: undefined },
+    ],
+    channelRules: () => [],
+  });
+  assert.equal(noop.changed, false);
+  assert.equal(noop.seq, 0);
+  assert.deepEqual(noop.sets, {});
+  assert.deepEqual(noop.deletes, []);
+
+  // Seed both channels in one batch.
+  const seeded = await store.mutateBatch({
+    items: [
+      { req: { channel: "ch.a", patch: { value: "v1" } }, viewMeta: undefined },
+      { req: { channel: "ch.b", patch: { value: "v2" } }, viewMeta: undefined },
+    ],
+    channelRules: () => [],
+  });
+  assert.equal(seeded.changed, true);
+  assert.equal(seeded.seq, 1);
+
+  // Delete then set ch.a (lands in sets, not deletes); set then delete ch.b (lands in deletes, not sets).
+  const merged = await store.mutateBatch({
+    items: [
+      { req: { channel: "ch.a", reset: ["value"] }, viewMeta: undefined },
+      { req: { channel: "ch.a", patch: { value: "v3" } }, viewMeta: undefined },
+      { req: { channel: "ch.b", patch: { value: "v4" } }, viewMeta: undefined },
+      { req: { channel: "ch.b", reset: ["value"] }, viewMeta: undefined },
+    ],
+    channelRules: () => [],
+  });
+  assert.equal(merged.changed, true);
+  assert.equal(merged.seq, 2);
+  assert.deepEqual(merged.sets, { [kA]: '"v3"' });
+  assert.deepEqual(merged.deletes, [kB]);
+  assert.deepEqual(store.snapshot()?.values, { [kA]: '"v3"' });
+
+  // Second op fails expected -> first op is not applied and seq stays 2.
+  await assert.rejects(
+    store.mutateBatch({
+      items: [
+        { req: { channel: "ch.b", patch: { value: "new" } }, viewMeta: undefined },
+        {
+          req: { channel: "ch.a", patch: { value: "v9" }, expected: { value: "wrong" } },
+          viewMeta: undefined,
+        },
+      ],
+      channelRules: () => [],
+    }),
+    /changed before this write/,
+  );
+  assert.equal(store.seq, 2);
+  assert.deepEqual(store.snapshot()?.values, { [kA]: '"v3"' });
+});

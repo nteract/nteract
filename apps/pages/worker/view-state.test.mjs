@@ -477,12 +477,6 @@ for (const competingKey of ["label", "amount"]) {
     const update = (patch, expected) => ({ op: "set_view_state", view_id, patch, expected });
     const pair = { label: "Review", amount: 13514 };
     const before = stateSeq(h.host.stateDoc());
-    const split = await h.edit(h.host, [
-      update({ amount: pair.amount }, { amount: initial.amount }),
-      update({ label: pair.label }, { label: initial.label }),
-    ]);
-    assert.equal(split.status, 400);
-    assert.equal(stateSeq(h.host.stateDoc()), before);
 
     const clean = await h.edit(h.host, [update(pair, initial)]);
     assert.equal(clean.status, 200, JSON.stringify(clean.body));
@@ -845,4 +839,97 @@ test("a browser t: state write gets page_recovery_blocked while the page recover
   });
   assert.equal(open.error, undefined);
   assert.equal(open.seq, 1);
+});
+
+test("homogeneous set_view_state batch updates multiple channels atomically, broadcasts once, survives restart, and replays idempotently", async (t) => {
+  const h = await stateHost(t);
+  const peer = await h.connectPeer(h.host);
+  const kDrop = channelStateKey("perf.drop", 1);
+  const kMetric = channelStateKey("perf.metric", 1);
+  const framesBefore = peer.stateFrames.length;
+  const seqBefore = stateSeq(h.host.stateDoc());
+
+  const batchOps = [
+    { op: "set_view_state", channel: "perf.drop", patch: { value: 18 } },
+    { op: "set_view_state", channel: "perf.metric", patch: { value: "p95" } },
+  ];
+  const res = await h.edit(h.host, batchOps, "batch-channels-1");
+  assert.equal(res.status, 200, JSON.stringify(res.body));
+  assert.equal(stateSeq(h.host.stateDoc()), seqBefore + 1);
+  assert.deepEqual(res.body.result.edits, [
+    { op: "set_view_state", channel: "perf.drop", changed: true },
+    { op: "set_view_state", channel: "perf.metric", changed: true },
+  ]);
+
+  await until(() => peer.stateFrames.some((f) => f.seq === seqBefore + 1), {
+    label: "peer receives single combined WS delta for batch",
+  });
+  const newFrames = peer.stateFrames.slice(framesBefore);
+  assert.equal(newFrames.length, 1);
+  assert.equal(newFrames[0].seq, seqBefore + 1);
+  assert.deepEqual(newFrames[0].sets, { [kDrop]: "18", [kMetric]: '"p95"' });
+
+  // Nonce idempotency replay returns the identical multi-edit receipt without bumping seq.
+  const replay = await h.edit(h.host, batchOps, "batch-channels-1");
+  assert.equal(replay.status, 200, JSON.stringify(replay.body));
+  assert.deepEqual(replay.body, res.body);
+  assert.equal(stateSeq(h.host.stateDoc()), seqBefore + 1);
+
+  // Restart reloads both channels from DO storage.
+  const restarted = h.page();
+  const connAfter = await h.call(restarted, "/api/connect");
+  assert.equal(connAfter.status, 200);
+  assert.equal(connAfter.body.view_state?.seq, seqBefore + 1);
+  assert.equal(connAfter.body.view_state?.values?.[kDrop], "18");
+  assert.equal(connAfter.body.view_state?.values?.[kMetric], '"p95"');
+});
+
+test("set_view_state batch rolls back atomically when a later op fails its expected fence", async (t) => {
+  const h = await stateHost(t);
+  const kDrop = channelStateKey("perf.drop", 1);
+  const kMetric = channelStateKey("perf.metric", 1);
+
+  const seed = await h.edit(h.host, [
+    { op: "set_view_state", channel: "perf.drop", patch: { value: 10 } },
+    { op: "set_view_state", channel: "perf.metric", patch: { value: "p50" } },
+  ]);
+  assert.equal(seed.status, 200, JSON.stringify(seed.body));
+
+  const peer = await h.connectPeer(h.host);
+  const framesBefore = peer.stateFrames.length;
+  const seqBefore = stateSeq(h.host.stateDoc());
+
+  const conflicted = await h.edit(h.host, [
+    { op: "set_view_state", channel: "perf.drop", patch: { value: 42 }, expected: { value: 10 } },
+    {
+      op: "set_view_state",
+      channel: "perf.metric",
+      patch: { value: "p99" },
+      expected: { value: "stale-value" },
+    },
+  ]);
+  assert.equal(conflicted.status, 409, JSON.stringify(conflicted.body));
+  assert.match(conflicted.body.error, /Channel "perf\.metric" changed/);
+  assert.equal(stateSeq(h.host.stateDoc()), seqBefore);
+  assert.equal(h.host.stateDoc().values[kDrop], "10");
+  assert.equal(h.host.stateDoc().values[kMetric], '"p50"');
+  assert.equal(peer.stateFrames.length, framesBefore);
+
+  // Storage also stayed untouched across restart.
+  const restarted = h.page();
+  const connAfter = await h.call(restarted, "/api/connect");
+  assert.equal(connAfter.body.view_state?.seq, seqBefore);
+  assert.equal(connAfter.body.view_state?.values?.[kDrop], "10");
+  assert.equal(connAfter.body.view_state?.values?.[kMetric], '"p50"');
+});
+
+test("mixing set_view_state with non-state operations still rejects with 400 invalid_arguments", async (t) => {
+  const h = await stateHost(t);
+  const mixed = await h.edit(h.host, [
+    { op: "set_view_state", channel: "perf.drop", patch: { value: 12 } },
+    { op: "replace_match", node_id: "n0", match_text: "Body", replacement: "Changed" },
+  ]);
+  assert.equal(mixed.status, 400, JSON.stringify(mixed.body));
+  assert.match(mixed.body.error, /holds only set_view_state operations/);
+  assert.equal(h.host.stateDoc(), undefined);
 });

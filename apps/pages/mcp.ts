@@ -627,7 +627,7 @@ export const tools: McpToolDescriptor[] = [
       "set_node: {op, node_id, match_text (omit for dataframe), type?, attrs?} (no markdown). set_footnote: {op, note_id, markdown}.\n" +
       "set_source: {op, source_id, source_revision?, text|asset_id|derive|source_from:{project_id,source_id,revision:source_revision}, media_type} (source_revision required on update).\n" +
       "set_view: {op, view_id, title?, module|spec, data?, state?, persistence?, imports?, view_revision?} (solo; view_revision on update; /llms/figures.txt for Figure + FigureControls).\n" +
-      'set_view_state: {op, view_id|channel, patch?, expected?, reset?} (solo; view_id: patch/reset use persistence keys; channel: patch:{value:...} / reset:["value"]).\n' +
+      'set_view_state: {op, view_id|channel, patch?, expected?, reset?} (state-only batch; view_id: patch/reset use persistence keys; channel: patch:{value:...} / reset:["value"]).\n' +
       "insert_node: {op, type: 'view'|'dataframe', attrs: {view_id} | {binding: {source_id}}, after_node_id?}",
     {
       ...guard,
