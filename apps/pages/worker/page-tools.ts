@@ -109,7 +109,7 @@ export interface PageToolsHost {
     sets: Readonly<Record<string, string>>;
     deletes: readonly string[];
   }): void;
-  chargeStateRate(principal: string, target: string): void;
+  chargeStateRate(principal: string, target: string | readonly string[]): void;
   channelTypeRules(name: string): ChannelTypeRule[];
   pageEditable(): boolean;
   identify(request: Request): Promise<PageIdentity>;
@@ -859,9 +859,10 @@ export async function writeView(
 }
 
 /**
- * Solo `edit_page` `set_view_state` operation: journaled with nonce idempotency
- * and committed atomically with the plain DO view-state store in one
- * `storage.put` + `storage.sync()` call, then broadcast to connected sockets.
+ * Homogeneous `edit_page` `set_view_state` batch (one or more ops): journaled
+ * with nonce idempotency and committed atomically with the plain DO view-state
+ * store in one `storage.put` + `storage.sync()` call, then broadcast to
+ * connected sockets as a single combined delta.
  */
 export async function writeViewState(
   host: PageToolsHost,
@@ -870,9 +871,15 @@ export async function writeViewState(
   body: PageToolCall,
 ) {
   const args = body.arguments ?? {};
-  const raw: unknown = Array.isArray(args.operations) ? args.operations[0] : undefined;
-  if (!isMap(raw) || raw.op !== "set_view_state")
+  const rawOps: unknown[] = Array.isArray(args.operations) ? args.operations : [];
+  if (rawOps.length === 0)
     throw new HttpError(400, "Not a set_view_state operation", "invalid_state");
+  if (rawOps.length > 100)
+    throw new HttpError(400, "Provide up to 100 operations", "invalid_arguments");
+  for (const raw of rawOps) {
+    if (!isMap(raw) || raw.op !== "set_view_state")
+      throw new HttpError(400, "Not a set_view_state operation", "invalid_state");
+  }
   requireNonce(args);
   const agent = agentFromProvenance(
     "clientProvenance" in identity ? identity.clientProvenance : undefined,
@@ -904,48 +911,53 @@ export async function writeViewState(
     throw error;
   });
 
-  const req: StatePatchRequest = {
-    ...(raw.view_id !== undefined ? { view_id: raw.view_id as string } : {}),
-    ...(raw.channel !== undefined ? { channel: raw.channel as string } : {}),
-    ...(raw.patch !== undefined ? { patch: raw.patch as Record<string, unknown> } : {}),
-    ...(Object.hasOwn(raw, "value") ? { value: raw.value } : {}),
-    ...(Object.hasOwn(raw, "expected") ? { expected: raw.expected } : {}),
-    ...(raw.reset !== undefined ? { reset: raw.reset as string[] | boolean } : {}),
-  };
-  const viewRecord =
-    typeof req.view_id === "string" ? readView(host.viewDoc(req.view_id), req.view_id) : undefined;
-  const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
+  const entries = rawOps.map((raw) => {
+    const op = raw as Record<string, unknown>;
+    const req: StatePatchRequest = {
+      ...(op.view_id !== undefined ? { view_id: op.view_id as string } : {}),
+      ...(op.channel !== undefined ? { channel: op.channel as string } : {}),
+      ...(op.patch !== undefined ? { patch: op.patch as Record<string, unknown> } : {}),
+      ...(Object.hasOwn(op, "value") ? { value: op.value } : {}),
+      ...(Object.hasOwn(op, "expected") ? { expected: op.expected } : {}),
+      ...(op.reset !== undefined ? { reset: op.reset as string[] | boolean } : {}),
+    };
+    const viewRecord =
+      typeof req.view_id === "string"
+        ? readView(host.viewDoc(req.view_id), req.view_id)
+        : undefined;
+    const viewMeta = viewRecord ? viewStateMetaFromRecord(viewRecord) : undefined;
+    return { req, viewMeta };
+  });
   const channelRules = (name: string) => host.channelTypeRules(name);
   const pageId = loadedPageValue(host.metadata, "metadata").pageId;
 
-  host.chargeStateRate(identity.principal, req.view_id ? `view:${req.view_id}` : "channels");
+  const rateTargets = entries.map(({ req }) => (req.view_id ? `view:${req.view_id}` : "channels"));
+  host.chargeStateRate(identity.principal, rateTargets);
 
   let reloadedBeforeError = false;
   let committed;
   try {
-    committed = await host.viewState.mutate({
-      req,
-      viewMeta,
+    committed = await host.viewState.mutateBatch({
+      items: entries,
       channelRules,
       onReloaded: () => {
         reloadedBeforeError = true;
       },
       prepareExtra: async ({ checked, nextSnapshot }) => {
         requireSupportedSchema(loadedPageValue(host.handle, "document handle").doc());
-        const live_state = viewMeta ? readViewLiveState(nextSnapshot, viewMeta) : undefined;
+        const edits = entries.map(({ req, viewMeta }, i) => {
+          const live_state = viewMeta ? readViewLiveState(nextSnapshot, viewMeta) : undefined;
+          return {
+            op: "set_view_state",
+            ...(req.view_id ? { view_id: req.view_id } : {}),
+            ...(req.channel ? { channel: req.channel } : {}),
+            changed: checked[i].changed,
+            ...(live_state ? { live_state } : {}),
+          };
+        });
         const receipt: Record<string, unknown> = {
           page_id: pageId,
-          result: {
-            edits: [
-              {
-                op: "set_view_state",
-                ...(req.view_id ? { view_id: req.view_id } : {}),
-                ...(req.channel ? { channel: req.channel } : {}),
-                changed: checked.changed,
-                ...(live_state ? { live_state } : {}),
-              },
-            ],
-          },
+          result: { edits },
         };
         const reserved = await reserveOperation(host.ctx.storage, {
           key,

@@ -1944,9 +1944,10 @@ export class Page {
 
   /** Charge the per-view/principal/Page state rate limiter for an MCP write,
    * throwing 429 if exceeded. */
-  chargeStateRate(principal: string, target: string) {
+  chargeStateRate(principal: string, target: string | readonly string[]) {
     this.stateRate ??= new StateRateLimiter();
-    const tripped = this.stateRate.charge(principal, String(target));
+    const targets = typeof target === "string" ? [target] : target.map(String);
+    const tripped = this.stateRate.chargeFrame(principal, targets);
     if (tripped)
       throw new HttpError(
         429,

@@ -1672,10 +1672,10 @@ export async function run(
         return json(await host.writeView(request, identity, body));
       }
       if (ops.some((op) => op?.op === "set_view_state")) {
-        if (ops.length !== 1)
+        if (ops.some((op) => op?.op !== "set_view_state"))
           throw new HttpError(
             400,
-            "A batch with set_view_state holds only that one operation. Send the other operations in a second edit_page request.",
+            "A batch with set_view_state holds only set_view_state operations. Send other operations in a second edit_page request.",
             "invalid_arguments",
           );
         return json(await host.writeViewState(request, identity, body));

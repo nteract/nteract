@@ -97,6 +97,33 @@ export interface ViewStateCommitResult<TExtra = undefined> {
   readonly extra: TExtra;
 }
 
+export interface ViewStateBatchItem {
+  req: StatePatchRequest;
+  viewMeta: ViewStateMeta | undefined;
+  pruneObsolete?: boolean;
+}
+
+export interface ViewStateMutateBatchOptions<TExtra = undefined> {
+  items: readonly ViewStateBatchItem[];
+  channelRules: (name: string) => readonly ChannelTypeRule[];
+  /** Invoked when dirty state was reloaded from storage before validation, even
+   * if the mutation itself subsequently throws. */
+  onReloaded?: (snapshot: ViewStateSnapshot) => void;
+  /** Runs inside the serialized queue after every item's `prepareStateMutation`
+   * passes and before `storage.put`. May return additional DO storage entries
+   * (e.g. a completed MCP receipt) to commit atomically with the state write. */
+  prepareExtra?: (prepared: {
+    checked: readonly PreparedStateMutation[];
+    changed: boolean;
+    sets: Readonly<Record<string, string>>;
+    deletes: readonly string[];
+    nextSeq: number;
+    nextSnapshot: ViewStateSnapshot;
+  }) =>
+    | Promise<{ puts?: Record<string, unknown>; value: TExtra }>
+    | { puts?: Record<string, unknown>; value: TExtra };
+}
+
 export interface ViewStateMutateOptions<TExtra = undefined> {
   req: StatePatchRequest;
   viewMeta: ViewStateMeta | undefined;
@@ -267,10 +294,36 @@ export class ViewStateStore {
 
   /**
    * Serialize and atomically persist one view-state mutation (browser WS write
-   * or MCP `edit_page` `set_view_state`).
+   * or single MCP `edit_page` `set_view_state`).
    */
   mutate<TExtra = undefined>(
     options: ViewStateMutateOptions<TExtra>,
+  ): Promise<ViewStateCommitResult<TExtra>> {
+    return this.mutateBatch({
+      items: [
+        {
+          req: options.req,
+          viewMeta: options.viewMeta,
+          ...(options.pruneObsolete === undefined ? {} : { pruneObsolete: options.pruneObsolete }),
+        },
+      ],
+      channelRules: options.channelRules,
+      onReloaded: options.onReloaded,
+      prepareExtra: options.prepareExtra
+        ? ({ checked, nextSeq, nextSnapshot }) =>
+            options.prepareExtra!({ checked: checked[0], nextSeq, nextSnapshot })
+        : undefined,
+    });
+  }
+
+  /**
+   * Serialize and atomically persist one or more view-state mutations inside
+   * the store queue. Each item validates against the running post-previous-op
+   * snapshot; if any item fails validation or an `expected` conflict fence,
+   * nothing is written, `seq` does not advance, and no delta is returned.
+   */
+  mutateBatch<TExtra = undefined>(
+    options: ViewStateMutateBatchOptions<TExtra>,
   ): Promise<ViewStateCommitResult<TExtra>> {
     const run = async (): Promise<ViewStateCommitResult<TExtra>> => {
       if (this.#pendingLegacyMigration) {
@@ -286,30 +339,56 @@ export class ViewStateStore {
         options.onReloaded?.(this.wireSnapshot());
       }
       this.assertWritable();
-      let checked: PreparedStateMutation;
-      try {
-        checked = prepareStateMutation(
-          this.wireSnapshot(),
-          options.req,
-          options.viewMeta,
-          options.channelRules,
-          options.pruneObsolete === undefined
-            ? undefined
-            : { pruneObsolete: options.pruneObsolete },
-        );
-      } catch (error) {
-        const e = error as { status?: number; code?: string; message?: string };
-        throw new HttpError(
-          e.status ?? 400,
-          e.message ?? "Invalid view state update",
-          e.code ?? "invalid_state",
-        );
+
+      let runningValues: Readonly<Record<string, string>> = this.#values;
+      const checkedItems: PreparedStateMutation[] = [];
+      const mergedSets: Record<string, string> = {};
+      const mergedDeletes = new Set<string>();
+
+      for (const item of options.items) {
+        let checked: PreparedStateMutation;
+        try {
+          checked = prepareStateMutation(
+            { format: VIEW_STATE_FORMAT, seq: this.#seq, values: runningValues },
+            item.req,
+            item.viewMeta,
+            options.channelRules,
+            item.pruneObsolete === undefined ? undefined : { pruneObsolete: item.pruneObsolete },
+          );
+        } catch (error) {
+          const e = error as { status?: number; code?: string; message?: string };
+          throw new HttpError(
+            e.status ?? 400,
+            e.message ?? "Invalid view state update",
+            e.code ?? "invalid_state",
+          );
+        }
+        checkedItems.push(checked);
+        if (checked.changed) {
+          runningValues = applyStateDelta(runningValues, checked.sets, checked.deletes);
+          for (const [k, v] of Object.entries(checked.sets)) {
+            mergedDeletes.delete(k);
+            mergedSets[k] = v;
+          }
+          for (const k of checked.deletes) {
+            delete mergedSets[k];
+            mergedDeletes.add(k);
+          }
+        }
       }
 
-      const nextSeq = checked.changed ? this.#seq + 1 : this.#seq;
-      const nextValues = checked.changed
-        ? Object.freeze(applyStateDelta(this.#values, checked.sets, checked.deletes))
-        : this.#values;
+      // Drop net no-ops when a later op restores a key to its pre-batch state.
+      for (const [k, v] of Object.entries(mergedSets)) {
+        if (this.#values[k] === v) delete mergedSets[k];
+      }
+      for (const k of mergedDeletes) {
+        if (this.#values[k] === undefined) mergedDeletes.delete(k);
+      }
+
+      const finalDeletes = [...mergedDeletes];
+      const changed = Object.keys(mergedSets).length > 0 || finalDeletes.length > 0;
+      const nextSeq = changed ? this.#seq + 1 : this.#seq;
+      const nextValues = changed ? Object.freeze(runningValues) : this.#values;
       const nextSnapshot: ViewStateSnapshot = {
         format: VIEW_STATE_FORMAT,
         seq: nextSeq,
@@ -317,16 +396,23 @@ export class ViewStateStore {
       };
 
       const extraResult = options.prepareExtra
-        ? await options.prepareExtra({ checked, nextSeq, nextSnapshot })
+        ? await options.prepareExtra({
+            checked: checkedItems,
+            changed,
+            sets: mergedSets,
+            deletes: finalDeletes,
+            nextSeq,
+            nextSnapshot,
+          })
         : ({ value: undefined as TExtra } as { puts?: Record<string, unknown>; value: TExtra });
 
-      const puts: Record<string, unknown> = { ...extraResult.puts };
+      const puts: Record<string, unknown> = {};
       const emptiedKeys: string[] = [];
 
-      if (checked.changed) {
+      if (changed) {
         const touchedBuckets = new Set<string>();
-        for (const key of Object.keys(checked.sets)) touchedBuckets.add(stateBucket(key));
-        for (const key of checked.deletes) touchedBuckets.add(stateBucket(key));
+        for (const key of Object.keys(mergedSets)) touchedBuckets.add(stateBucket(key));
+        for (const key of finalDeletes) touchedBuckets.add(stateBucket(key));
 
         for (const bucket of touchedBuckets) {
           const map: Record<string, string> = {};
@@ -341,11 +427,12 @@ export class ViewStateStore {
         }
         puts[VIEW_STATE_META_KEY] = { format: VIEW_STATE_FORMAT, seq: nextSeq };
       }
+      if (extraResult.puts) Object.assign(puts, extraResult.puts);
 
       const putEntries = Object.entries(puts);
       if (putEntries.length > 0) {
-        // Single-mutation writes touch <= MAX_PERSISTED_KEYS (32) + meta + receipt
-        // (<= 34 keys, well under MAX_PUT_KEYS), so one atomic put suffices.
+        // Touched buckets + meta + receipt land in one atomic put whenever
+        // <= MAX_PUT_KEYS (128).
         await putBatched(this.#storage, putEntries);
         try {
           await this.#syncStorage();
@@ -361,18 +448,18 @@ export class ViewStateStore {
         }
       }
 
-      if (checked.changed) {
+      if (changed) {
         this.#seq = nextSeq;
         this.#values = nextValues;
         this.#exists = true;
       }
 
       return {
-        changed: checked.changed,
+        changed,
         reloaded,
         seq: this.#seq,
-        sets: checked.sets,
-        deletes: checked.deletes,
+        sets: mergedSets,
+        deletes: finalDeletes,
         snapshot: this.wireSnapshot(),
         extra: extraResult.value,
       };
