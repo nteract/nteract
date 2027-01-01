@@ -758,7 +758,7 @@ A view is a module plus a model. \`data\` binds sources to model keys and \`stat
 - \`useModelState("key")\` returns \`[value, setValue]\` for a key in \`state\`.
 - \`useLocalState("key")\` is for hover and other values that must never sync.
 
-State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"filters.region"}}\` links views (\`useChannel("filters.region")\`) and inline \`<Stat channel="filters.region" />\` / \`<Text channel="filters.region" />\` in prose (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data).
+State is local unless \`set_view\` declares it in \`persistence\`: \`{"threshold":{"scope":"shared"}}\` syncs across editors and reloads; \`{"region":{"scope":"channel","name":"filters.region"}}\` links the view’s \`useChannel("region")\` to inline \`<Stat channel="filters.region" />\` / \`<Text channel="filters.region" />\` in prose (${link(origin, "/llms/rich-content.txt", "Rich content")}; channels start unset until written, not from \`state\`). Either rule takes \`type\`; channels also take \`mode: "read"\`. \`read_page\` with \`view_id\` returns \`live_state: { shared, channels }\` (untrusted data).
 
 Solo \`set_view_state\` takes optional \`expected\` shaped like \`patch\`. For the link above, choose one target.
 
