@@ -93,7 +93,9 @@ const storedPending = (page) =>
   }, pageId);
 /** The library's rows (list or grid) that open the Page. */
 const libraryRows = (page) =>
-  page.locator(`.library-view :is(a.index-row-link, a.index-card-link)[href*="${pageId}"]`);
+  page.locator(
+    `.library-view :is(a.index-row-link, a.index-card-link, a.person-card-link)[href*="${pageId}"]`,
+  );
 /** A new tab in `person`'s browser whose durability receipts never answer.
  * `receipts()` counts the ones it sent. */
 async function heldTab(person) {
@@ -271,7 +273,7 @@ try {
     await tab.unrouteAll({ behavior: "ignoreErrors" }).catch(() => {});
     const next = await owner.context().newPage();
     next.on("pageerror", (error) => report.errors.push(error.message));
-    await next.goto(`${origin}/pages`);
+    await next.goto(`${origin}/?show=owned`);
     await expect(next.locator(".library-view")).toBeVisible({ timeout: 30000 });
     assert.deepEqual(await storedPending(next), [true]);
     await expect(libraryRows(next)).toHaveCount(1, { timeout: 30000 });
