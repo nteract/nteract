@@ -132,6 +132,34 @@ pub(crate) fn read_raw_footer(buf: &[u8]) -> Result<RawFooter, String> {
         .map_err(|e| format!("Could not parse Parquet footer: {e}"))
 }
 
+/// The fields of a `PageHeader` that say what the page decodes to.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub(crate) struct RawPageHeader {
+    pub(crate) uncompressed: i32,
+    pub(crate) compressed: i32,
+    /// Values in the page; for a data page, nulls too.
+    pub(crate) values: i32,
+    pub(crate) dictionary: bool,
+    /// A data page whose values are dictionary indexes.
+    pub(crate) uses_dictionary: bool,
+}
+
+/// Thrift `PageType::DICTIONARY_PAGE`.
+const DICTIONARY_PAGE: i32 = 2;
+/// Thrift `Encoding::PLAIN_DICTIONARY` and `RLE_DICTIONARY`.
+const DICTIONARY_ENCODINGS: [i32; 2] = [2, 8];
+
+/// Read the page header at the start of `buf`, and its length in bytes.
+pub(crate) fn read_page_header(buf: &[u8]) -> Result<(RawPageHeader, usize), String> {
+    let mut reader = Reader {
+        buf,
+        pos: 0,
+        pending_bool: None,
+    };
+    let header = reader.page_header()?;
+    Ok((header, reader.pos))
+}
+
 /// Locate the footer in a complete Parquet buffer and run the raw pre-pass.
 /// Rejects bad magic, a footer length that does not fit, and anything
 /// `read_raw_footer` / `check_int96_statistics` reject.
@@ -492,6 +520,42 @@ impl<'a> Reader<'a> {
             self.field(s, id, field_type)?;
         }
         Ok(())
+    }
+
+    fn page_header(&mut self) -> R<RawPageHeader> {
+        let mut header = RawPageHeader::default();
+        let mut last_id = 0;
+        while let Some((id, field_type)) = self.field_begin(&mut last_id)? {
+            match id {
+                1 => header.dictionary = self.read_i32()? == DICTIONARY_PAGE,
+                2 => header.uncompressed = self.read_i32()?,
+                3 => header.compressed = self.read_i32()?,
+                // `DataPageHeader`, `DictionaryPageHeader`, `DataPageHeaderV2`.
+                5 | 7 | 8 => {
+                    let (encoding, statistics) = match id {
+                        5 => (2, 5),
+                        8 => (4, 8),
+                        _ => (2, 0),
+                    };
+                    let mut last_id = 0;
+                    while let Some((field, field_type)) = self.field_begin(&mut last_id)? {
+                        if field == 1 {
+                            header.values = self.read_i32()?;
+                        } else if field == encoding {
+                            let encoding = self.read_i32()?;
+                            header.uses_dictionary =
+                                id != 7 && DICTIONARY_ENCODINGS.contains(&encoding);
+                        } else if field == statistics {
+                            self.known_struct(S::Statistics)?;
+                        } else {
+                            self.skip(field_type, MAX_SKIP_DEPTH)?;
+                        }
+                    }
+                }
+                _ => self.skip(field_type, MAX_SKIP_DEPTH)?,
+            }
+        }
+        Ok(header)
     }
 
     fn file_metadata(&mut self) -> R<RawFooter> {

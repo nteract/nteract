@@ -15,6 +15,7 @@ mod alloc_cap;
 mod column_stats;
 mod derive;
 mod footer_thrift;
+mod page_sizes;
 mod parquet_file;
 mod store;
 #[cfg(test)]
