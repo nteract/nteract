@@ -4,22 +4,32 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { TABLE_LEASE_MS } from "../shared/table-frames.ts";
-import { sockets, tableStorage } from "./table-fixture.mjs";
+import { sockets, tableStorage, tableWorld } from "./table-fixture.mjs";
+import worker from "./index.ts";
 import { LiveTable } from "./table-host.ts";
-import { newTableId, placeInsertedTables, tableRoute, tableTool } from "./table-tools.ts";
+import { fingerprint } from "./mutations.ts";
+import { newTableId, placeInsertedTables, tableTool } from "./table-tools.ts";
 
 const page = (n) => `${String(n).repeat(8)}-1111-4111-8111-111111111111`;
 const [A, B, C] = [page(1), page(2), page(3)];
+const PROJ = "prj_11111111-2222-4333-8444-555555555555";
+const CONTENT = "cccccccc-2222-4222-8222-333333333333";
 const signal = new AbortController().signal;
 
 /** Pages, each naming who may read or write it, and the tables they reach. */
 function world(t, pages) {
   const tables = new Map();
   const asked = [];
+  const catalogFaults = new Map();
   const env = {
     PAGES: {
       getByName: (id) => ({
         fetch: async (request) => {
+          if (
+            request.method === "POST" &&
+            new URL(request.url).pathname === "/internal/content-target"
+          )
+            return Response.json({ ok: true });
           const who = request.headers.get("authorization");
           asked.push(id);
           const held = await pages[id];
@@ -43,10 +53,36 @@ function world(t, pages) {
         },
       }),
     },
-    // Every Page is ada's, in no Project.
+    PROJECTS: {
+      getByName: () => ({
+        fetch: async (request) => {
+          const path = new URL(request.url).pathname;
+          if (path === "/internal/space/read") return Response.json({ ok: true });
+          if (path === "/internal/space/content")
+            return Response.json({ owner: "ada", page_id: CONTENT });
+          return Response.json({ error: "not found" }, { status: 404 });
+        },
+      }),
+    },
     CATALOGS: {
       getByName: () => ({
-        fetch: async () => Response.json({ ok: true, complete: true, space_id: null }),
+        fetch: async (request) => {
+          const path = new URL(request.url).pathname;
+          const fault = catalogFaults.get(path);
+          if (fault) {
+            catalogFaults.delete(path);
+            return Response.json({ error: "Down" }, { status: 503 });
+          }
+          if (path === "/internal/location") {
+            const body = await request.json();
+            return Response.json({
+              ok: true,
+              complete: true,
+              space_id: pages[body.page_id]?.project ?? null,
+            });
+          }
+          return Response.json({ ok: true, complete: true, space_id: null });
+        },
       }),
     },
     TABLES: {
@@ -117,7 +153,7 @@ function world(t, pages) {
       signal,
       options,
     );
-  return { env, tables, asked, tool, make, insert, post };
+  return { env, tables, asked, tool, make, insert, post, catalogFaults };
 }
 
 test("a table's people are its Page's people", async (t) => {
@@ -252,45 +288,158 @@ test("a Page lists its tables, and history names who and can be undone", async (
     assert.equal((await w.tool("ada", "edit_table", { table_id, ...bad })).code, "invalid_table");
 });
 
+test("an idempotent replay of a create whose receipt predates page_id replays for the home Page only", async (t) => {
+  const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
+  const body = {
+    nonce: "legacy-nonce",
+    title: "T",
+    columns: [{ column_id: "name" }],
+    upsert_rows: [{ row_id: "a", cells: { name: "A" } }],
+  };
+  const table_id = await w.make("ada", A, { ...body });
+  assert.ok(table_id.startsWith("tbl_"));
+  const host = w.tables.get(table_id);
+  const legacyDigest = await fingerprint(
+    "/internal/table/create",
+    { title: body.title, columns: body.columns, upsert_rows: body.upsert_rows },
+    { principal: "ada" },
+  );
+  const updated = host.ctx.storage.sql
+    .exec("UPDATE receipts SET digest = ? RETURNING digest", legacyDigest)
+    .toArray();
+  assert.deepEqual(
+    updated.map((row) => row.digest),
+    [legacyDigest],
+  );
+  const again = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(again.status, 200);
+  assert.equal(again.table_id, table_id);
+  const elsewhere = await w.tool("ada", "edit_table", { page_id: B, ...body });
+  assert.equal(elsewhere.status, 409);
+  assert.equal(elsewhere.code, "nonce_conflict");
+});
+
+test("a retried create naming another Page is refused while the first one is unfinished", async (t) => {
+  const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
+  const body = {
+    nonce: "stuck-nonce",
+    title: "T",
+    columns: [{ column_id: "name" }],
+    upsert_rows: [{ row_id: "a", cells: { name: "A" } }],
+  };
+  w.catalogFaults.set("/internal/table-slot", "503");
+  const stuck = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(stuck.status, 503);
+  const cross = await w.tool("ada", "edit_table", { page_id: B, ...body });
+  assert.equal(cross.status, 409);
+  assert.equal(cross.code, "nonce_conflict");
+  const same = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(same.status, 200);
+});
+
+test("an interrupted create on a project's child Page retries the child, and nothing else", async (t) => {
+  const w = world(t, {
+    [A]: { ada: "write", project: PROJ },
+    [B]: { ada: "write", project: PROJ },
+    [CONTENT]: { ada: "write" },
+  });
+  const body = { nonce: "child-create", title: "T", columns: [{ column_id: "name" }] };
+  const create = (target) => w.tool("ada", "edit_table", { ...target, ...body });
+  w.catalogFaults.set("/internal/table-slot", "503");
+  assert.equal((await create({ page_id: A })).status, 503);
+  const [[tableId, host]] = w.tables;
+  const life = host.store.life();
+  assert.equal(life.name, "creating");
+  assert.equal(life.page_id, CONTENT);
+  const redirected = await create({ project_id: PROJ });
+  assert.equal(redirected.status, 409);
+  assert.equal(redirected.code, "nonce_conflict");
+  const resumed = await create({ page_id: A });
+  assert.equal(resumed.status, 200);
+  assert.equal(resumed.table_id, tableId);
+  for (const target of [{ page_id: CONTENT }, { page_id: B }, { project_id: PROJ }]) {
+    const refused = await create(target);
+    assert.equal(refused.status, 409);
+    assert.equal(refused.code, "nonce_conflict");
+  }
+  const again = await create({ page_id: A });
+  assert.equal(again.status, 200);
+  assert.equal(again.table_id, tableId);
+});
+
+test("a create replay on another Page gets a conflict, not a placement", async (t) => {
+  const w = world(t, { [A]: { ada: "write" }, [B]: { ada: "write" } });
+  const body = {
+    nonce: "fixed-nonce",
+    title: "T",
+    columns: [{ column_id: "name" }],
+    upsert_rows: [{ row_id: "a", cells: { name: "A" } }],
+  };
+  const first = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(first.status, 200);
+  const same = await w.tool("ada", "edit_table", { page_id: A, ...body });
+  assert.equal(same.status, 200);
+  assert.equal(same.table_id, first.table_id, "a retry of the same create replays its receipt");
+  const replay = await w.tool("ada", "edit_table", { page_id: B, ...body });
+  assert.equal(replay.status, 409);
+  assert.equal(replay.code, "nonce_conflict");
+  assert.equal(w.tables.get(first.table_id).store.isOn(B), false);
+});
+
 test("a tab gets the table and each change, and nothing once its lease is over", async (t) => {
   t.mock.timers.enable({ apis: ["Date"], now: 1_000 });
-  const w = world(t, { [A]: { ada: "write", rob: "read" }, [B]: { ada: "write" } });
-  const table_id = await w.make("ada", A);
+  const w = await tableWorld(t);
+  const A = await w.page("A");
+  const B = await w.page("B");
+  await w.role(A, "viewer", w.member);
+  const table_id = await w.makeOk("owner", A);
   const opened = sockets(t);
-  const open = async (who, query = "") => {
-    const path = `/api/tables/${table_id}/live`;
-    const request = new Request(`https://pages.test${path}${query}`, {
-      headers: { upgrade: "websocket", ...(who && { authorization: who }) },
-    });
-    await tableRoute(request, w.env, path, async () => 250);
-    return opened.at(-1);
-  };
+  const open = (who, query = "") => w.watch(opened, who, table_id, query);
   const kinds = ({ sent }) => sent.map((frame) => frame.t);
-  const rob = await open("rob", `?page=${A}`);
+  const rob = await open("member", `?page=${A}`);
   assert.deepEqual(kinds(rob), ["hello", "table", "rows", "ready"]);
   assert.deepEqual(
     [rob.sent[0].can_write, rob.sent[0].owner, rob.sent[0].can_open, rob.sent[0].placed],
     [false, false, true, true],
   );
-  const unplaced = await open("ada", `?page=${B}`);
+  const unplaced = await open("owner", `?page=${B}`);
   assert.deepEqual(
     [unplaced.sent[0].placed, unplaced.sent[0].owner],
     [false, true],
     "a pasted node says the Page doesn't show it",
   );
-  await w.tool("ada", "edit_table", { table_id, title: "Two" });
+  await w.edit("owner", table_id, { title: "Two" });
   assert.deepEqual(rob.sent.at(-1), { t: "change", seq: 2, change: { title: "Two" } });
-  assert.deepEqual(kinds(await open("rob", "?since=1")), ["hello", "missed", "ready"]);
-  assert.deepEqual(kinds(await open("rob", "?since=99")), ["hello", "table", "rows", "ready"]);
+  assert.deepEqual(kinds(await open("member", "?since=1")), ["hello", "missed", "ready"]);
+  assert.deepEqual(kinds(await open("member", "?since=99")), ["hello", "table", "rows", "ready"]);
 
   t.mock.timers.tick(TABLE_LEASE_MS);
   const before = rob.sent.length;
-  await w.tool("ada", "edit_table", { table_id, title: "Three" });
+  await w.edit("owner", table_id, { title: "Three" });
   assert.equal(rob.sent.length, before, "nothing after the lease");
   assert.equal(rob.closed, 4408);
 
-  const eve = await open("eve");
+  const eve = await open("stranger");
   assert.deepEqual([kinds(eve), eve.sent[0].status, eve.closed], [["refused"], 404, 4403]);
-  const nobody = await open(undefined);
-  assert.equal(nobody.sent[0].status, 401);
+  const nobody = await worker.fetch(
+    new Request(`https://pages.invalid/api/tables/${table_id}/live`, {
+      headers: { upgrade: "websocket" },
+    }),
+    w.env,
+  );
+  assert.equal(nobody.status, 401);
+  const xorigin = await worker.fetch(
+    new Request(`https://pages.invalid/api/tables/${table_id}/live`, {
+      headers: { upgrade: "websocket", origin: "https://example.com" },
+    }),
+    w.env,
+  );
+  assert.equal(xorigin.status, 403);
+  const agent = await worker.fetch(
+    new Request(`https://pages.invalid/api/tables/${table_id}/live`, {
+      headers: { upgrade: "websocket", authorization: "Bearer pages_test_token" },
+    }),
+    w.env,
+  );
+  assert.equal(agent.status, 403);
 });

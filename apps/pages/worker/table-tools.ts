@@ -356,6 +356,7 @@ export async function tableRoute(
   if (action === "live") {
     if (request.headers.get("upgrade")?.toLowerCase() !== "websocket")
       throw new HttpError(426, "Use a WebSocket");
+    await authenticate(request, env);
     return tableObject(env, tableId).fetch(request);
   }
   if (request.method !== "POST") throw new HttpError(405, "Use POST");
