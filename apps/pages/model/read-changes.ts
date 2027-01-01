@@ -49,14 +49,11 @@ export type IndexedBlockEntry = {
   pageId: string | undefined;
   nodes: NativeNodeEntry[] | null;
 };
-export type ChangeRecord = Record<string, unknown> & { written_by?: string[] | number[] };
+export type ChangeRecord = Record<string, unknown> & { written_by?: number[] };
 export type WriterRecord = Readonly<Record<string, unknown>>;
-export type ChangeHistoryResult =
-  | { tooMany: true; changes?: undefined }
-  | { tooMany?: false; changes: A.DecodedChange[] };
+export type ChangeWriter = Pick<A.DecodedChange, "actor" | "author">;
 export type ProjectReadChangesOptions = {
-  writerOf?: (change: A.DecodedChange) => WriterRecord | null | undefined;
-  history?: ChangeHistoryResult | null;
+  writerOf?: (change: ChangeWriter) => WriterRecord | null | undefined;
 };
 
 export const CHANGE_READ_DEFAULT_BYTES = 128 * 1024;
@@ -351,8 +348,8 @@ function successors(entries: readonly NativeNodeEntry[]) {
 function nodeChanges(
   before: readonly NativeNodeEntry[],
   after: readonly NativeNodeEntry[],
-  writtenBy: ((id: string) => string[]) | undefined,
-): ChangeRecord[] {
+  emit: (id: string, change: ChangeRecord) => void,
+) {
   const previous = new Map(before.map((entry) => [entry.key, entry])),
     current = new Map(after.map((entry) => [entry.key, entry])),
     oldOrder = new Map(
@@ -362,43 +359,33 @@ function nodeChanges(
       after.filter((entry) => previous.has(entry.key)).map((entry, index) => [entry.key, index]),
     );
 
-  const withWriter = (blockId: string, record: ChangeRecord): ChangeRecord => {
-    const by = writtenBy?.(blockId);
-    return by ? { ...record, written_by: by } : record;
-  };
-  const changes: ChangeRecord[] = [];
   const oldNext = successors(before);
   for (const [index, entry] of before.entries())
     if (!current.has(entry.key))
-      changes.push(
-        withWriter(entry.blockId, address(entry, "deleted", { before: oldNext(index) })),
-      );
+      emit(entry.blockId, address(entry, "deleted", { before: oldNext(index) }));
   const newNext = successors(after);
   for (const [index, entry] of after.entries()) {
     const prior = previous.get(entry.key),
       moved = Boolean(prior && oldOrder.get(entry.key) !== newOrder.get(entry.key));
     if (!prior || prior.fingerprint !== entry.fingerprint || moved)
-      changes.push(
-        withWriter(entry.blockId, {
-          ...address(
-            entry,
-            !prior ? "inserted" : prior.fingerprint !== entry.fingerprint ? "updated" : "moved",
-            !prior || moved ? { before: newNext(index) } : {},
-          ),
-          markdown: entry.markdown,
-          ...entry.fields,
-          ...(moved && prior && prior.fingerprint !== entry.fingerprint ? { moved: true } : {}),
-        }),
-      );
+      emit(entry.blockId, {
+        ...address(
+          entry,
+          !prior ? "inserted" : prior.fingerprint !== entry.fingerprint ? "updated" : "moved",
+          !prior || moved ? { before: newNext(index) } : {},
+        ),
+        markdown: entry.markdown,
+        ...entry.fields,
+        ...(moved && prior && prior.fingerprint !== entry.fingerprint ? { moved: true } : {}),
+      });
   }
-  return changes;
 }
 
 function contentChanges(
   before: A.Doc<PageDoc>,
   after: A.Doc<PageDoc>,
-  writtenBy: ((id: string) => string[]) | undefined,
-): ChangeRecord[] {
+  emit: (id: string, change: ChangeRecord) => void,
+) {
   const previous = index(before, true),
     current = index(after);
 
@@ -423,12 +410,8 @@ function contentChanges(
 
   const beforeNodes = [...previous.values()].flatMap((entry) => entry.nodes ?? []);
   const afterNodes = [...current.values()].flatMap((entry) => entry.nodes ?? []);
-  const changes = nodeChanges(beforeNodes, afterNodes, writtenBy);
+  nodeChanges(beforeNodes, afterNodes, emit);
 
-  const push = (id: string, ...entries: ChangeRecord[]) => {
-    const by = writtenBy?.(id);
-    changes.push(...(by ? entries.map((entry) => ({ ...entry, written_by: by })) : entries));
-  };
   const previousNotes = new Map(
     footnoteDefinitions(before, referencedFootnotes(before, true), true).map((note) => [
       note.note_id,
@@ -437,7 +420,7 @@ function contentChanges(
   );
   for (const note of footnoteDefinitions(after, referencedFootnotes(after))) {
     if (!previousNotes.has(note.note_id) || previousNotes.get(note.note_id) !== note.markdown) {
-      push(noteKey(note.note_id), {
+      emit(noteKey(note.note_id), {
         scope: "footnote",
         change: previousNotes.has(note.note_id) ? "updated" : "inserted",
         ...note,
@@ -446,8 +429,7 @@ function contentChanges(
     previousNotes.delete(note.note_id);
   }
   for (const note_id of previousNotes.keys())
-    push(noteKey(note_id), { scope: "footnote", change: "deleted", note_id });
-  return changes;
+    emit(noteKey(note_id), { scope: "footnote", change: "deleted", note_id });
 }
 
 /**
@@ -566,49 +548,64 @@ function commentsDocChanges(
  * attributes. Past it the delta is returned without writers. */
 export const ATTRIBUTION_MAX_CHANGES = 10_000;
 
-/**
- * The Page changes after `since`, decoded once for the host to resolve their
- * actors and authors into writers and for the projection to map onto blocks
- * (projectReadChanges' `history`). Null when `since` isn't in the
- * document's history: the projection refuses that itself. `{ tooMany: true }`
- * when more than ATTRIBUTION_MAX_CHANGES changes follow `since`; nothing is
- * decoded then.
- */
-export function changeHistory(doc: A.Doc<PageDoc>, since: A.Heads): ChangeHistoryResult | null {
-  if (!A.hasHeads(doc, since)) return null;
-  const bytes = A.getChangesSince(doc, since);
-  if (bytes.length > ATTRIBUTION_MAX_CHANGES) return { tooMany: true };
-  return { changes: bytes.map((change) => A.decodeChange(change)) };
+// A single insertion or deletion can expand to hundreds of thousands of
+// decoded JS objects. Count the operation ranges, including deletes, before
+// requesting change bytes. This is a per-comparison limit, not a Page limit.
+export const ATTRIBUTION_MAX_OPS = 262_144;
+
+function resync(limit: string): never {
+  return fail(
+    409,
+    "resync_required",
+    `This comparison exceeds the ${limit} limit. No delta was returned. Do not retry the same since_revision. Call read_page with include_content: false, then use the outline’s revision and node_ids to read the content you track. Save the new baseline only after reconciling it.`,
+  );
 }
 
 const UNRECORDED: WriterRecord = Object.freeze({ recorded: false });
 
-/**
- * Who wrote what in `changes` (changeHistory), at block granularity.
- * `writerOf(change)` is the host's answer for one decoded change, from its
- * actor and author: a writer, or null when none is recorded
- * (worker/host-writers.ts), which reads as
- * `{ recorded: false }`. `writtenBy(blockId)` and `title` are writer keys, the
- * canonical JSON of each writer, with `writer(key)` the writer itself.
- *
- * A block's writers are the authors of every change since the baseline that
- * wrote anything in it, so a node change names everyone who wrote its block,
- * not only its node. A change that writes the blocks map itself
- * (`_root.blocks`) writes every block.
- */
-function attribution(
+function projectionFailure(error: unknown): never {
+  if (error instanceof CursorScanLimit) resync("historical scan");
+  return fail(
+    409,
+    "resync_required",
+    "Content changes cannot be projected from this baseline. Read the current Page or outline to establish a new baseline. No partial delta was returned.",
+  );
+}
+
+// Include every write to a reported block, even if it affected another node
+// or was later undone. Resolve paths against the captured document before
+// yielding to the host for writer lookups.
+function reportedWrites(
   doc: A.Doc<PageDoc>,
-  changes: readonly A.DecodedChange[],
-  writerOf: (change: A.DecodedChange) => WriterRecord | null | undefined,
-): {
-  writer(key: string): WriterRecord | undefined;
-  writtenBy(id: string): string[];
-  title: string[];
-} {
+  since: A.Heads,
+  ids: Set<string>,
+  titleChanged: boolean,
+) {
   const backend = A.getBackend(doc);
+  const paths = new Map<string, A.Prop[] | null>();
+  const writes = [];
+  for (const bytes of A.getChangesSince(doc, since)) {
+    // Keep only writer identity and targets across iterations. In particular,
+    // don't retain a decoded operation object for every character.
+    const change = A.decodeChange(bytes);
+    const { touched, root } = changeWrites(backend, change, paths);
+    const everyBlock =
+      ids.size > 0 && change.ops.some((op) => op.obj === "_root" && op.key === "blocks");
+    for (const field of root) if (field.startsWith("footnote:")) touched.add(field);
+    const blocks = [...touched].filter((id) => ids.has(id));
+    const title = titleChanged && root.has("title");
+    if (blocks.length || everyBlock || title) {
+      const { actor, author } = change;
+      writes.push({ change: { actor, author }, blocks, everyBlock, title });
+    }
+  }
+  return writes;
+}
 
-  const paths: Map<string, A.Prop[] | null> = new Map();
-
+function attribution(
+  writes: ReturnType<typeof reportedWrites>,
+  writerOf: ProjectReadChangesOptions["writerOf"],
+) {
   const writers: Map<string, WriterRecord> = new Map();
 
   const blocks: Map<string, Set<string>> = new Map();
@@ -617,19 +614,15 @@ function attribution(
 
   const title: Set<string> = new Set();
 
-  const keyOf = (change: A.DecodedChange) => {
-    const writer = writerOf(change) ?? UNRECORDED;
+  const keyOf = (change: ChangeWriter) => {
+    const writer = writerOf?.(change) ?? UNRECORDED;
     const key = canonical(writer);
     writers.set(key, writer);
     return key;
   };
-  for (const change of changes) {
-    const { touched, root } = changeWrites(backend, change, paths);
-    const replacesBlocks = change.ops.some((op) => op.obj === "_root" && op.key === "blocks");
-    for (const field of root) if (field.startsWith("footnote:")) touched.add(field);
-    if (!touched.size && !replacesBlocks && !root.has("title")) continue;
-    const key = keyOf(change);
-    for (const id of touched) {
+  for (const write of writes) {
+    const key = keyOf(write.change);
+    for (const id of write.blocks) {
       let set = blocks.get(id);
       if (!set) {
         set = new Set();
@@ -637,12 +630,12 @@ function attribution(
       }
       set.add(key);
     }
-    if (replacesBlocks) everyBlock.add(key);
-    if (root.has("title")) title.add(key);
+    if (write.everyBlock) everyBlock.add(key);
+    if (write.title) title.add(key);
   }
   return {
-    writer: (key) => writers.get(key),
-    writtenBy: (id) => [...new Set([...(blocks.get(id) ?? []), ...everyBlock])],
+    writer: (key: string) => writers.get(key),
+    writtenBy: (id: string) => [...new Set([...(blocks.get(id) ?? []), ...everyBlock])],
     title: [...title],
   };
 }
@@ -653,9 +646,9 @@ function attribution(
  * change's indexes are sorted.
  */
 function writerTable(
-  changes: readonly ChangeRecord[],
-  title: readonly string[] | false,
-  writerOf: (key: string) => WriterRecord | undefined,
+  blockIds: Map<ChangeRecord, string>,
+  titleChanged: boolean,
+  written: ReturnType<typeof attribution>,
 ) {
   const writers: (WriterRecord | undefined)[] = [];
 
@@ -668,16 +661,16 @@ function writerTable(
         if (id === undefined) {
           id = writers.length;
           index.set(key, id);
-          writers.push(writerOf(key));
+          writers.push(written.writer(key));
         }
         return id;
       })
       .sort((a, b) => a - b);
-  const named = changes.map(({ written_by, ...change }) => ({
+  const named = Array.from(blockIds, ([change, id]) => ({
     ...change,
-    written_by: indexes((written_by ?? []) as readonly string[]),
+    written_by: indexes(written.writtenBy(id)),
   }));
-  return { writers, changes: named, title: title ? indexes(title) : undefined };
+  return { writers, changes: named, title: titleChanged ? indexes(written.title) : undefined };
 }
 
 /**
@@ -687,8 +680,7 @@ function writerTable(
  *
  * With `writerOf` (see attribution), the result says who wrote each change:
  * `attribution: "block"`, a `writers` table, `written_by` on each content
- * change and `title_written_by` beside a title change. `history` is
- * changeHistory's result when the caller already has it. Past
+ * change and `title_written_by` beside a title change. Past
  * ATTRIBUTION_MAX_CHANGES the delta comes without writers, with
  * `attribution: "unavailable"` and `attribution_reason: "too_many_changes"`.
  * Without `writerOf`, `attribution: "unavailable"`.
@@ -697,7 +689,18 @@ export function projectReadChanges(
   doc: A.Doc<PageDoc>,
   args: unknown,
   commentsDoc?: A.Doc<CommentsDoc> | null,
-  { writerOf, history }: ProjectReadChangesOptions = {},
+  { writerOf }: ProjectReadChangesOptions = {},
+) {
+  return prepareReadChanges(doc, args, commentsDoc, !!writerOf).finish(writerOf);
+}
+
+/** Capture the complete projection synchronously. The host can then resolve
+ * writers asynchronously without projecting a second time or changing heads. */
+export function prepareReadChanges(
+  doc: A.Doc<PageDoc>,
+  args: unknown,
+  commentsDoc: A.Doc<CommentsDoc> | null | undefined,
+  attribute: boolean,
 ) {
   const settings = options(args),
     heads = A.getHeads(doc);
@@ -709,9 +712,7 @@ export function projectReadChanges(
       "resync_required",
       "The baseline revision is unavailable. Read the current Page or outline to establish a new baseline.",
     );
-  const resolvedHistory = writerOf ? (history ?? changeHistory(doc, settings.heads)) : undefined;
-  const attributed = Boolean(resolvedHistory && !resolvedHistory.tooMany);
-
+  const blockIds = new Map<ChangeRecord, string>();
   let payload: {
     page_id: string | undefined;
     since_heads: A.Heads;
@@ -736,67 +737,89 @@ export function projectReadChanges(
     comments: [],
     comments_mode: settings.comments,
     ...(commentsDoc && { comment_heads: A.getHeads(commentsDoc) }),
-    attribution: attributed ? "block" : "unavailable",
-    ...(resolvedHistory?.tooMany && {
-      attribution_reason: "too_many_changes" as const,
-    }),
-    ...(attributed && { writers: [] }),
+    attribution: "unavailable",
   };
   if (commentsDoc)
     payload = {
       ...payload,
       ...commentsDocChanges(doc, commentsDoc, settings.commentHeads, settings.comments),
     };
-  // The common polling case needs no historical backend or content projection.
-  if (!sameHeads(settings.heads, heads)) {
-    let before: A.Doc<PageDoc>;
-    let changes: ChangeRecord[];
-
-    let written: ReturnType<typeof attribution> | null = null;
+  const current = sameHeads(settings.heads, heads);
+  if (!current) {
     try {
-      before = A.view(doc, settings.heads);
-      written =
-        attributed && writerOf && resolvedHistory?.changes
-          ? attribution(doc, resolvedHistory.changes, writerOf)
-          : null;
-      changes = contentChanges(before, doc, written?.writtenBy);
+      const before = A.view(doc, settings.heads);
+      contentChanges(before, doc, (id, record) => {
+        payload.changes.push(record);
+        if (attribute) blockIds.set(record, id);
+      });
+      payload.title_changed = before.title !== doc.title;
+      if (payload.title_changed) payload.title = doc.title;
     } catch (error) {
-      if (error instanceof CursorScanLimit)
-        fail(
-          409,
-          "resync_required",
-          "This comparison exceeds the historical scan limit. No delta was returned. Do not retry the same since_revision. Call read_page with include_content: false, then use the outline’s revision and node_ids to read the content you track. Save the new baseline only after reconciling it.",
-        );
-      fail(
-        409,
-        "resync_required",
-        "Content changes cannot be projected from this baseline. Read the current Page or outline to establish a new baseline. No partial delta was returned.",
-      );
+      projectionFailure(error);
     }
-    const titleChanged = before.title !== doc.title;
-    const table = written
-      ? writerTable(changes, titleChanged && written.title, written.writer)
-      : null;
-    payload = {
-      ...payload,
-      title_changed: titleChanged,
-      ...(titleChanged ? { title: doc.title } : {}),
-      ...(table?.title && { title_written_by: table.title }),
-      changes: table ? table.changes : changes,
-      ...(table && { writers: table.writers }),
-    };
   }
-  const size = encoder.encode(JSON.stringify(payload)).byteLength;
-  if (size > settings.maxBytes)
-    fail(
-      413,
-      "changes_budget_exceeded",
-      "Changes exceed max_bytes. Read the current outline and targeted passages to establish a new baseline; no partial change feed was returned.",
-      {
-        max_bytes: settings.maxBytes,
-        required_bytes: size,
-        counts: { changes: payload.changes.length, comments: payload.comments.length },
-      },
-    );
-  return payload;
+  const checkSize = (value: typeof payload) => {
+    const size = encoder.encode(JSON.stringify(value)).byteLength;
+    if (size > settings.maxBytes)
+      fail(
+        413,
+        "changes_budget_exceeded",
+        "Changes exceed max_bytes. Read the current outline and targeted passages to establish a new baseline; no partial change feed was returned.",
+        {
+          max_bytes: settings.maxBytes,
+          required_bytes: size,
+          counts: { changes: value.changes.length, comments: value.comments.length },
+        },
+      );
+    return value;
+  };
+
+  if (!attribute) return { changes: undefined, finish: () => checkSize(payload) };
+  // The writer table or the too_many_changes reason can only grow the delta.
+  payload.attribution = "block";
+  payload.writers = [];
+  checkSize(payload);
+  const empty = !payload.title_changed && !payload.changes.length;
+  // Even a net-zero delta retains the existing too_many_changes contract.
+  // The total change count can rule it out without walking the range.
+  if (current || (empty && A.stats(doc).numChanges <= ATTRIBUTION_MAX_CHANGES))
+    return { changes: undefined, finish: () => payload };
+  const metadata = A.getChangesMetaSince(doc, settings.heads);
+  if (metadata.length > ATTRIBUTION_MAX_CHANGES) {
+    payload.attribution = "unavailable";
+    payload.attribution_reason = "too_many_changes";
+    delete payload.writers;
+    return { changes: undefined, finish: () => checkSize(payload) };
+  }
+  if (empty) return { changes: undefined, finish: () => payload };
+
+  let ops = 0;
+  for (const change of metadata) {
+    ops += change.maxOp - change.startOp + 1;
+    if (ops > ATTRIBUTION_MAX_OPS) resync("attribution operation");
+  }
+  let writes;
+  try {
+    writes = reportedWrites(doc, settings.heads, new Set(blockIds.values()), payload.title_changed);
+  } catch (error) {
+    projectionFailure(error);
+  }
+  return {
+    changes: writes.map(({ change }) => change),
+    finish(writerOf: ProjectReadChangesOptions["writerOf"]) {
+      let written;
+      try {
+        written = attribution(writes, writerOf);
+      } catch (error) {
+        projectionFailure(error);
+      }
+      const table = writerTable(blockIds, payload.title_changed, written);
+      return checkSize({
+        ...payload,
+        ...(table.title && { title_written_by: table.title }),
+        changes: table.changes,
+        writers: table.writers,
+      });
+    },
+  };
 }

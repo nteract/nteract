@@ -1,10 +1,9 @@
-// Shared view state document (`pages.state`, format 1) and persistence rules.
+// Shared view state rules (`shared/view-state.ts`, format 1) over plain maps.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import * as A from "@automerge/automerge";
 import {
   STATE_LIMITS,
-  applyPreparedStateMutation,
+  applyStateDelta,
   channelStateKey,
   channelTypeRules,
   checkStateValue,
@@ -12,15 +11,22 @@ import {
   effectiveViewModelState,
   prepareStateMutation,
   readViewLiveState,
-  stateGenesis,
   stateSeq,
   validChannelName,
   validatePersistence,
   viewStateKey,
-} from "./view-state-doc.ts";
-import { stateDocUuid, stateDocumentId } from "../shared/document-ids.ts";
+} from "../shared/view-state.ts";
 
-const PAGE_ID = "11111111-1111-4111-8111-111111111111";
+const emptyState = () => ({ format: 1, seq: 0, values: {} });
+
+function applyPrepared(doc, prepared) {
+  if (!prepared.changed) return doc;
+  return {
+    format: 1,
+    seq: doc.seq + 1,
+    values: applyStateDelta(doc.values, prepared.sets, prepared.deletes),
+  };
+}
 
 const meta = (overrides = {}) => ({
   view_id: "explorer",
@@ -32,18 +38,6 @@ const meta = (overrides = {}) => ({
   },
   state_since: { threshold: 1, selectedRun: 1, note: 1 },
   ...overrides,
-});
-
-test("stateGenesis is deterministic for a derived state UUID", async () => {
-  const uuid = await stateDocUuid(PAGE_ID);
-  const id = await stateDocumentId(PAGE_ID);
-  assert.match(id, /^[1-9A-HJ-NP-Za-km-z]{20,40}$/);
-  const a = stateGenesis(uuid);
-  const b = stateGenesis(uuid);
-  assert.deepEqual(A.save(a), A.save(b));
-  assert.equal(a.format, 1);
-  assert.equal(a.seq, 0);
-  assert.deepEqual(a.values, {});
 });
 
 test("validChannelName enforces safe ASCII names and rejects reserved or path-like keys", () => {
@@ -97,8 +91,8 @@ test("validatePersistence checks state membership, channel names, modes, and def
   );
 });
 
-test("a view without writable persistence never suggests a read-only channel", async () => {
-  const doc = stateGenesis(await stateDocUuid(PAGE_ID));
+test("a view without writable persistence never suggests a read-only channel", () => {
+  const doc = emptyState();
   const view = meta({ persistence: { note: meta().persistence.note } });
   assert.throws(() => prepareStateMutation(doc, { view_id: "explorer", reset: ["value"] }, view), {
     code: "invalid_state",
@@ -106,12 +100,11 @@ test("a view without writable persistence never suggests a read-only channel", a
   });
 });
 
-test("prepareStateMutation + applyPreparedStateMutation enforce persistence, expected fence, reset, and generations", async () => {
-  const uuid = await stateDocUuid(PAGE_ID);
-  let doc = stateGenesis(uuid);
-  const vm = meta();
+test("prepareStateMutation enforces persistence, expected fence, view_revision, reset, and generations", () => {
+  let doc = emptyState();
+  const vm = meta({ view_revision: "v2" });
 
-  // Undeclared key refused; read-only channel refused.
+  // Undeclared key refused; read-only channel refused; stale view_revision refused.
   assert.throws(
     () => prepareStateMutation(doc, { view_id: "explorer", patch: { hoveredId: "r1" } }, vm),
     /not declared in persistence/,
@@ -120,21 +113,31 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
     () => prepareStateMutation(doc, { view_id: "explorer", patch: { note: "x" } }, vm),
     /read-only channel link/,
   );
+  assert.throws(
+    () =>
+      prepareStateMutation(
+        doc,
+        { view_id: "explorer", view_revision: "v1", patch: { threshold: 0.8 } },
+        vm,
+      ),
+    (err) => err.code === "state_stale_view" && err.status === 409,
+  );
 
-  // Valid write stores ImmutableString values at flat keys.
+  // Valid write stores canonical JSON values at flat keys.
   const first = prepareStateMutation(
     doc,
     {
       view_id: "explorer",
+      view_revision: "v2",
       patch: { threshold: 0.8, selectedRun: "run-14" },
       expected: { threshold: 0.5 },
     },
     vm,
   );
   assert.equal(first.changed, true);
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, first));
-  assert.equal(String(doc.values[viewStateKey("explorer", "root", "threshold", 1)]), "0.8");
-  assert.equal(String(doc.values[channelStateKey("selection.run", 1)]), '"run-14"');
+  doc = applyPrepared(doc, first);
+  assert.equal(doc.values[viewStateKey("explorer", "root", "threshold", 1)], "0.8");
+  assert.equal(doc.values[channelStateKey("selection.run", 1)], '"run-14"');
   assert.deepEqual(readViewLiveState(doc, vm), {
     shared: { threshold: 0.8 },
     channels: { "selection.run": "run-14" },
@@ -157,17 +160,17 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
     patch: { value: "run-22" },
     expected: { value: "run-14" },
   });
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, chWrite));
+  doc = applyPrepared(doc, chWrite);
   assert.equal(readViewLiveState(doc, vm).channels["selection.run"], "run-22");
   const chReset = prepareStateMutation(doc, { channel: "selection.run", reset: ["value"] });
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, chReset));
+  doc = applyPrepared(doc, chReset);
   assert.equal(readViewLiveState(doc, vm).channels["selection.run"], undefined);
   // Restore selection.run for the remaining assertions.
   const chRestore = prepareStateMutation(doc, {
     channel: "selection.run",
     patch: { value: "run-14" },
   });
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, chRestore));
+  doc = applyPrepared(doc, chRestore);
 
   // Stale expected fence conflicts with 409.
   assert.throws(
@@ -182,7 +185,7 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
 
   // Reset deletes the live override so default returns.
   const reset = prepareStateMutation(doc, { view_id: "explorer", reset: ["threshold"] }, vm);
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, reset));
+  doc = applyPrepared(doc, reset);
   assert.deepEqual(readViewLiveState(doc, vm), {
     shared: {},
     channels: { "selection.run": "run-14" },
@@ -192,7 +195,7 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
   // them on the next write so old generations never consume quota permanently.
   const v2 = meta({ state_since: { threshold: 2, selectedRun: 1, note: 1 } });
   const writeV1 = prepareStateMutation(doc, { view_id: "explorer", patch: { threshold: 0.7 } }, vm);
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, writeV1));
+  doc = applyPrepared(doc, writeV1);
   assert.deepEqual(readViewLiveState(doc, v2).shared, {});
   const writeV2 = prepareStateMutation(
     doc,
@@ -200,7 +203,7 @@ test("prepareStateMutation + applyPreparedStateMutation enforce persistence, exp
     v2,
   );
   assert.ok(writeV2.deletes.includes(viewStateKey("explorer", "root", "threshold", 1)));
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, writeV2));
+  doc = applyPrepared(doc, writeV2);
   assert.equal(doc.values[viewStateKey("explorer", "root", "threshold", 1)], undefined);
   assert.equal(readViewLiveState(doc, v2).shared.threshold, 0.85);
 });
@@ -236,9 +239,8 @@ test("computeStateSince preserves generation on style edits and advances on type
   assert.deepEqual(reset.state_since, { threshold: 4, oldKey: 4 });
 });
 
-test("prepareStateMutation enforces patch byte cap (4 KiB) and per-view byte cap (32 KiB)", async () => {
-  const uuid = await stateDocUuid(PAGE_ID);
-  let doc = stateGenesis(uuid);
+test("prepareStateMutation enforces patch byte cap (4 KiB) and per-view byte cap (32 KiB)", () => {
+  let doc = emptyState();
   const big = "x".repeat(STATE_LIMITS.MAX_PATCH_BYTES + 10);
   const vm = meta({
     state: Object.fromEntries(Array.from({ length: 12 }, (_, i) => [`k${i}`, ""])),
@@ -254,7 +256,7 @@ test("prepareStateMutation enforces patch byte cap (4 KiB) and per-view byte cap
   const chunk = "a".repeat(3500);
   for (let i = 0; i < 9; i++) {
     const p = prepareStateMutation(doc, { view_id: "explorer", patch: { [`k${i}`]: chunk } }, vm);
-    doc = A.change(doc, (d) => applyPreparedStateMutation(d, p));
+    doc = applyPrepared(doc, p);
   }
   assert.throws(
     () => prepareStateMutation(doc, { view_id: "explorer", patch: { k9: chunk } }, vm),
@@ -262,53 +264,15 @@ test("prepareStateMutation enforces patch byte cap (4 KiB) and per-view byte cap
   );
 });
 
-test("stateSeq advances monotonically per Automerge change without LWW conflict and stays flat on no-op", async () => {
-  const vm = meta();
-  let doc = stateGenesis(await stateDocUuid(PAGE_ID));
-  assert.equal(stateSeq(doc), 0);
-  const apply = (request) => {
-    const prepared = prepareStateMutation(doc, { view_id: "explorer", ...request }, vm);
-    doc = A.change(doc, (d) => applyPreparedStateMutation(d, prepared));
-    return stateSeq(doc);
-  };
-  assert.equal(apply({ patch: { threshold: 0.8, selectedRun: "r1" } }), 1);
-  const heads = A.getHeads(doc);
-  assert.equal(apply({ patch: { threshold: 0.8 } }), 1);
-  assert.deepEqual(A.getHeads(doc), heads, "a no-op writes no change");
-  assert.equal(apply({ reset: ["threshold"] }), 2);
-
-  // Two concurrent peers writing different keys both advance stateSeq cleanly.
-  const peerA = A.change(A.clone(doc), (d) => {
-    const p = prepareStateMutation(
-      d,
-      { view_id: "explorer", patch: { threshold: 0.6 } },
-      vm,
-      undefined,
-      {
-        pruneObsolete: false,
-      },
-    );
-    applyPreparedStateMutation(d, p);
-  });
-  const peerB = A.change(A.clone(doc), (d) => {
-    const p = prepareStateMutation(
-      d,
-      { view_id: "explorer", patch: { selectedRun: "r2" } },
-      vm,
-      undefined,
-      {
-        pruneObsolete: false,
-      },
-    );
-    applyPreparedStateMutation(d, p);
-  });
-  const merged = A.merge(peerA, peerB);
-  assert.equal(stateSeq(merged), 4);
+test("stateSeq reads monotonic host seq and defaults safely to 0", () => {
+  assert.equal(stateSeq(undefined), 0);
+  assert.equal(stateSeq({ values: {} }), 0);
+  assert.equal(stateSeq({ seq: -1, values: {} }), 0);
   assert.equal(stateSeq({ seq: 7, values: {} }), 7);
 });
 
-test("a key in both patch and reset is refused", async () => {
-  const doc = stateGenesis(await stateDocUuid(PAGE_ID));
+test("a key in both patch and reset is refused", () => {
+  const doc = emptyState();
   const refused = (key) => (error) =>
     error.code === "invalid_state" &&
     error.status === 400 &&
@@ -331,7 +295,6 @@ test("a key in both patch and reset is refused", async () => {
       () => prepareStateMutation(doc, { channel: "selection.run", ...request }),
       refused("value"),
     );
-  // Different keys may share a request.
   const mixed = prepareStateMutation(
     doc,
     { view_id: "explorer", patch: { threshold: 0.9 }, reset: ["selectedRun"] },
@@ -340,9 +303,9 @@ test("a key in both patch and reset is refused", async () => {
   assert.equal(mixed.changed, true);
 });
 
-test("expected fences a view-scoped reset against the live value, or the default without one", async () => {
+test("expected fences a view-scoped reset against the live value, or the default without one", () => {
   const vm = meta();
-  let doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  let doc = emptyState();
   const prepare = (request) => prepareStateMutation(doc, { view_id: "explorer", ...request }, vm);
   const conflict = (key, current) => (error) =>
     error.code === "state_conflict" &&
@@ -355,7 +318,7 @@ test("expected fences a view-scoped reset against the live value, or the default
     conflict("threshold", 0.5),
   );
   const write = prepare({ patch: { threshold: 0.9, selectedRun: "r2" } });
-  doc = A.change(doc, (d) => applyPreparedStateMutation(d, write));
+  doc = applyPrepared(doc, write);
   assert.throws(
     () => prepare({ reset: ["threshold"], expected: { threshold: 0.8 } }),
     conflict("threshold", 0.9),
@@ -369,8 +332,8 @@ test("expected fences a view-scoped reset against the live value, or the default
   ]);
 });
 
-test("a direct channel write must satisfy every type the Page's views declare for it", async () => {
-  const doc = stateGenesis(await stateDocUuid(PAGE_ID));
+test("a direct channel write must satisfy every type the Page's views declare for it", () => {
+  const doc = emptyState();
   const link = (view_id, value, rule) => ({
     view_id,
     state: { run: value },
@@ -394,7 +357,6 @@ test("a direct channel write must satisfy every type the Page's views declare fo
   const required = link("summary", "r0", { type: "string", mode: "read" });
   assert.throws(() => write([nullable, required], null), refused);
 
-  // Untyped links, other channels and shared keys constrain nothing.
   const untyped = link("notes", "", {});
   const other = link("other", 0, { type: "number", name: "selection.other" });
   assert.deepEqual(channelTypeRules([untyped, other, meta()], "selection.run"), [

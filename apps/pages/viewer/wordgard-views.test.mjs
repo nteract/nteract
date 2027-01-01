@@ -346,11 +346,10 @@ test("view embeds pass localViewState for non-editors, writeViewState for editor
     doc: () => hostDoc$.value,
     isReady: () => true,
     whenReady: async () => true,
-    change: () => Promise.resolve(),
+    commit: () => true,
     flush: () => {},
     mountedViews: new Set(),
     trackView: () => {},
-    registerReapply: () => {},
   };
   const domFrame = () => ({
     dom: window.document.createElement("section"),

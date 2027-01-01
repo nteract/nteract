@@ -124,6 +124,7 @@ export function encodeSocketAttachment({
   sessionCheck,
   usageState,
   pageId,
+  stateFrames,
 }: {
   senderId?: string;
   started: number;
@@ -139,6 +140,7 @@ export function encodeSocketAttachment({
   sessionCheck?: PagesSessionCheck | null;
   usageState?: PagesUsageState;
   pageId?: string | null;
+  stateFrames?: boolean;
 }): PagesSocketAttachment | null {
   const compact = compactIdentity(identity);
   if (!compact || !senderId || !access || !sessionCheck) return null;
@@ -158,6 +160,7 @@ export function encodeSocketAttachment({
     sessionCheck,
     ...(usageState && { usageState }),
     ...(pageId && { pageId }),
+    ...(stateFrames !== undefined && { stateFrames }),
   };
   const bytes = encoder.encode(JSON.stringify(attachment)).byteLength;
   if (bytes > ATTACHMENT_MAX_BYTES) return null;
@@ -257,6 +260,7 @@ export function parseSocketAttachment(rawValue: unknown): PagesSocketAttachment 
     sessionCheck,
     usageState,
     pageId: typeof rawValue.pageId === "string" ? rawValue.pageId : null,
+    ...(typeof rawValue.stateFrames === "boolean" && { stateFrames: rawValue.stateFrames }),
   };
 }
 

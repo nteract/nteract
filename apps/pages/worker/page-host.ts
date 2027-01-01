@@ -72,7 +72,6 @@ import {
   COMMENTS_MODULE,
   PAGE_MODULE,
   SOURCES_MODULE,
-  STATE_MODULE,
   VIEW_MODULE,
   keyedDoc,
 } from "./document-modules.ts";
@@ -80,8 +79,10 @@ import { StateRateLimiter } from "./state-rate-limiter.ts";
 import {
   channelTypeRules,
   viewStateMetaFromRecord,
-  type ViewStateDoc,
-} from "../model/view-state-doc.ts";
+  type StatePatchRequest,
+  type ViewStateSnapshot,
+} from "../shared/view-state.ts";
+import { ViewStateStore } from "./view-state-store.ts";
 import { readView } from "../model/view-record.ts";
 import { HOST_SENDER_ID, PlainSync, clearPrefixes } from "./plain-sync.ts";
 import { logSyncRefused, logSyncRounds } from "./plain-sync-log.ts";
@@ -228,11 +229,8 @@ export class Page {
   declare serverSenderId?: typeof HOST_SENDER_ID;
   declare commentsUuid?: string;
   declare sourcesUuid?: string;
-  declare stateUuid?: string;
-  declare stateHandle?: HostHandle;
-  // Browser patches and journaled tool writes share the Page queue. Only a
-  // fresh document or successful full recovery proves this handle is current.
-  private recoveredState?: HostHandle;
+  declare viewStateStore?: ViewStateStore;
+  private stateFrameTail: Promise<void> = Promise.resolve();
   declare stateRate?: StateRateLimiter;
   declare projectAccessResolutions?: WeakMap<object, ProjectAccessResolution>;
   declare projectLease?: ProjectLease;
@@ -1575,11 +1573,7 @@ export class Page {
    * once the document is stored, so this also creates it. Returns its
    * handle; the caller replays its journal. */
   async importDerived(
-    module:
-      | typeof COMMENTS_MODULE
-      | typeof SOURCES_MODULE
-      | typeof STATE_MODULE
-      | typeof VIEW_MODULE,
+    module: typeof COMMENTS_MODULE | typeof SOURCES_MODULE | typeof VIEW_MODULE,
     uuid: string,
   ) {
     const documentId = derivedDocumentId(uuid);
@@ -1691,82 +1685,235 @@ export class Page {
     return this.sourcesState?.name === "ready" ? this.sourcesHandle?.doc() : undefined;
   }
 
-  /** Derived Automerge document ID for this Page's shared view state. */
-  async stateDocumentId() {
-    this.stateUuid ??= await derivedDocUuid(
-      STATE_MODULE.derived.label,
-      loadedPageValue(this.metadata, "metadata").pageId,
-    );
-    return derivedDocumentId(this.stateUuid);
+  /** Plain DO-backed store for this Page's shared view state. */
+  get viewState(): ViewStateStore {
+    return (this.viewStateStore ??= new ViewStateStore(this.ctx.storage));
   }
 
-  /** The Page's shared view state document, or undefined while it doesn't exist. */
-  stateDoc(): ViewStateDoc | undefined {
-    return this.stateHandle?.doc() as ViewStateDoc | undefined;
+  /** The Page's shared view state snapshot, or undefined while empty and untouched. */
+  stateDoc(): ViewStateSnapshot | undefined {
+    return this.viewStateStore?.snapshot();
   }
 
-  /** Load `pages.state` on boot if its marker key is stored, recovering any
-   * pending journaled `set_view_state` mutations. An unsupported format is
-   * skipped on boot so the Page itself still opens; `ensureStateDocument()`
-   * refuses to overwrite it. */
+  /** Load plain view state on boot (or lazily migrate a legacy Automerge
+   * `pages.state` document once). An unsupported format is skipped on boot so
+   * the Page still opens; writes refuse to overwrite it. */
   async loadStateIfStored() {
-    const marker = await this.ctx.storage.get<{ format?: number }>("host/state");
-    if (!marker || marker.format !== WRITTEN_FORMATS[STATE_MODULE.type]) return;
-    await this.stateDocumentId();
-    this.stateHandle = await this.importDerived(
-      STATE_MODULE,
-      loadedPageValue(this.stateUuid, "state ID"),
-    );
+    const pageId = loadedPageValue(this.metadata, "metadata").pageId;
+    await this.viewState.load(pageId, { editable: this.pageEditable() });
     this.assertNotAbandoned();
-    if (this.pageEditable()) {
-      try {
-        await recoverDocumentMutations(
-          this.ctx.storage,
-          this.stateHandle,
-          () => this.flush(),
-          STATE_MODULE.kind,
-        );
-        this.recoveredState = this.stateHandle;
-      } catch (error) {
-        if (isHistoryCapacityError(error)) logFailure(error, "state-recovery");
-        else throw error;
-      }
-      this.assertNotAbandoned();
-    }
   }
 
-  /** Create and persist `pages.state` on demand (e.g. first persisted view or write).
-   * `stateHandle` is set only once the marker is durable: a boot loads the
-   * document from the marker alone, so state served without one would be lost.
-   * A failed attempt starts over on the next call. */
-  async ensureStateDocument() {
-    if (this.stateHandle) return this.stateHandle;
-    const existing = await this.ctx.storage.get<{ format?: number }>("host/state");
-    if (existing && existing.format !== WRITTEN_FORMATS[STATE_MODULE.type]) {
-      throw new HttpError(
-        409,
-        `Unsupported pages.state format ${existing.format}`,
-        "unsupported_state_format",
-      );
-    }
-    const docId = await this.stateDocumentId();
-    const handle = await this.importDerived(
-      STATE_MODULE,
-      loadedPageValue(this.stateUuid, "state ID"),
-    );
-    this.assertNotAbandoned();
-    await loadedPageValue(this.plain, "sync host").flush([docId]);
-    await this.ctx.storage.put("host/state", { format: WRITTEN_FORMATS[STATE_MODULE.type] });
-    await this.ctx.storage.sync();
-    this.stateHandle = handle;
-    this.recoveredState = handle;
-    return handle;
+  /** Refuse view-state mutations or persisted-view creation when storage holds
+   * an unsupported view-state format. */
+  assertStateWritable() {
+    this.viewState.assertWritable();
   }
 
-  /** Forget the shared state document when the Page is purged or dropped. */
+  /** Forget in-memory view state when the Page is purged or dropped. */
   dropState() {
-    this.stateHandle = undefined;
-    this.recoveredState = undefined;
+    this.viewStateStore?.drop();
+  }
+
+  /** Remove stored plain view state (and any unmigrated legacy Automerge doc). */
+  async purgeState() {
+    await this.viewStateSettled();
+    const pageId = this.metadata?.pageId;
+    if (pageId) await this.viewState.purge(pageId);
+    else this.dropState();
+  }
+
+  /** Wait until any in-flight view-state mutations and replies have settled. */
+  async viewStateSettled() {
+    await this.stateFrameTail;
+    await this.viewStateStore?.settled();
+  }
+
+  /** Send the current view-state snapshot to one joined connection, or to
+   * every joined connection when `conn` is omitted (optionally echoing `r` to
+   * `ackTo`, e.g. after recovering from an ambiguous `storage.sync()` failure). */
+  sendStateSnapshot(conn?: PlainConnection, options?: { ackTo?: PlainConnection; r?: number }) {
+    const pageDocId = this.metadata?.documentId;
+    if (!pageDocId || !this.plain || (conn && conn.stateFrames === false)) return;
+    const snap = this.viewState.wireSnapshot();
+    try {
+      this.plain.broadcastState(
+        pageDocId,
+        { seq: snap.seq, values: { ...snap.values } },
+        conn ? { to: conn, r: options?.r } : options,
+      );
+    } catch (error) {
+      logFailure(error, "view-state-snapshot");
+    }
+  }
+
+  /** Broadcast a committed view-state delta to every joined reader whose build
+   * speaks `t: "state"` frames, optionally echoing `r` to the writer. */
+  broadcastStateDelta(
+    result: {
+      seq: number;
+      sets: Readonly<Record<string, string>>;
+      deletes: readonly string[];
+    },
+    options?: { ackTo?: PlainConnection; r?: number },
+  ) {
+    const pageDocId = this.metadata?.documentId;
+    if (!pageDocId || !this.plain) return;
+    const payload: {
+      seq: number;
+      sets?: Record<string, string>;
+      deletes?: string[];
+    } = { seq: result.seq };
+    if (Object.keys(result.sets).length > 0) payload.sets = { ...result.sets };
+    if (result.deletes.length > 0) payload.deletes = [...result.deletes];
+    try {
+      this.plain.broadcastState(pageDocId, payload, options);
+    } catch (error) {
+      logFailure(error, "view-state-broadcast");
+    }
+  }
+
+  /** Check whether `conn` currently has authority to write view state on this Page. */
+  #checkStateFrameAuthority(conn: PlainConnection): { code: string; message: string } | null {
+    if (conn.closed || !this.plain) {
+      return { code: "request_rejected", message: "Connection is closed." };
+    }
+    if (conn.readOnly) {
+      return {
+        code: "permission_denied",
+        message: "Read-only connection cannot update view state.",
+      };
+    }
+    if (this.recoveryBlocked) {
+      return {
+        code: "page_recovery_blocked",
+        message: "Page recovery is pending; try again shortly.",
+      };
+    }
+    let canWrite = false;
+    try {
+      canWrite = loadedPageValue(this.policy, "access policy").account(
+        conn.identity,
+        true,
+      ).canWrite;
+    } catch {
+      canWrite = false;
+    }
+    if (!canWrite) {
+      return { code: "permission_denied", message: "Cannot update view state on this Page." };
+    }
+    if (pageState(this.metadata) !== "active") {
+      return { code: "request_rejected", message: "Cannot update view state on this Page." };
+    }
+    if (this.handle) {
+      const missing = unsupportedFeatures(this.handle.doc(), conn.features ?? []);
+      if (missing.length > 0) {
+        return {
+          code: "unsupported_schema_feature",
+          message: "This version of Pages cannot update view state on this Page.",
+        };
+      }
+    }
+    return null;
+  }
+
+  /** Handle an incoming browser `t: "state"` write frame over the Page socket. */
+  handleStateFrame(
+    conn: PlainConnection,
+    doc: import("../sync/host.ts").HostDocument,
+    frame: import("../sync/wire.ts").StateWireFrame,
+  ) {
+    if (doc.kind !== PAGE_MODULE.kind || !frame.op) return;
+    const pageDocId = this.metadata?.documentId;
+    if (!pageDocId || !this.plain) return;
+    const replyError = (code: string, message: string) => {
+      if (conn.closed) return;
+      try {
+        this.plain?.broadcastState(
+          pageDocId,
+          { error: { code, message } },
+          { to: conn, r: frame.r },
+        );
+      } catch (error) {
+        logFailure(error, "view-state-error");
+      }
+    };
+
+    const denied = this.#checkStateFrameAuthority(conn);
+    if (denied) {
+      replyError(denied.code, denied.message);
+      return;
+    }
+
+    const op = frame.op;
+    const target = op.view_id ? `view:${op.view_id}` : op.channel ? "channels" : null;
+    if (!target) {
+      replyError("invalid_state", "View state update requires view_id or channel.");
+      return;
+    }
+    const principal = typeof conn.principal === "string" ? conn.principal : "unknown";
+    const tripped = this.chargeStateFrame(principal, [target]);
+    if (tripped) {
+      replyError("state_rate_limited", `Too many view state updates (${tripped} rate limit).`);
+      return;
+    }
+
+    const req: StatePatchRequest = {
+      ...(op.view_id !== undefined && { view_id: op.view_id }),
+      ...(op.channel !== undefined && { channel: op.channel }),
+      ...(op.model_id !== undefined && { model_id: op.model_id }),
+      ...(op.patch !== undefined && { patch: op.patch }),
+      ...(Object.hasOwn(op, "value") && { value: op.value }),
+      ...(op.reset !== undefined && { reset: op.reset }),
+      ...(op.state_since !== undefined && { state_since: op.state_since }),
+      ...(op.view_revision !== undefined && { view_revision: op.view_revision }),
+    };
+
+    const run = async () => {
+      // Re-check write authority, Page state, and schema inside the serialized
+      // queue so a write queued before revocation or purge never lands after it.
+      const queuedDenied = this.#checkStateFrameAuthority(conn);
+      if (queuedDenied) {
+        replyError(queuedDenied.code, queuedDenied.message);
+        return;
+      }
+      let reloadedBeforeError = false;
+      try {
+        const viewMeta = req.view_id ? this.stateViewMeta(req.view_id) : undefined;
+        const result = await this.viewState.mutate({
+          req,
+          viewMeta,
+          channelRules: (name) => this.channelTypeRules(name),
+          onReloaded: () => {
+            reloadedBeforeError = true;
+          },
+        });
+        if (result.reloaded) {
+          if (result.changed) this.browserWrite(conn, conn.identity, "state");
+          this.sendStateSnapshot(undefined, { ackTo: conn, r: frame.r });
+        } else if (result.changed) {
+          this.browserWrite(conn, conn.identity, "state");
+          this.broadcastStateDelta(result, { ackTo: conn, r: frame.r });
+        } else if (!conn.closed) {
+          this.plain?.broadcastState(pageDocId, { seq: result.seq }, { to: conn, r: frame.r });
+        }
+      } catch (error) {
+        if (reloadedBeforeError) this.sendStateSnapshot();
+        if (error instanceof HttpError) {
+          replyError(error.code ?? "invalid_state", error.message);
+        } else {
+          logFailure(error, "view-state-frame");
+          replyError("io", "Failed to persist view state.");
+        }
+      }
+    };
+
+    const task = this.stateFrameTail.then(run, run);
+    this.stateFrameTail = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    this.ctx.waitUntil(this.stateFrameTail);
   }
 
   /** The types this Page's views declare for channel `name`. A view whose
@@ -1783,18 +1930,6 @@ export class Page {
       }),
       name,
     );
-  }
-
-  /** Recover any pending `pages.state` journal intents and clear the recovery barrier. */
-  async recoverState() {
-    if (!this.stateHandle || this.recoveredState === this.stateHandle) return;
-    await recoverDocumentMutations(
-      this.ctx.storage,
-      this.stateHandle,
-      () => this.flush(),
-      STATE_MODULE.kind,
-    );
-    this.recoveredState = this.stateHandle;
   }
 
   /** View persistence metadata for `viewId`, or undefined if not served. */
@@ -2065,22 +2200,7 @@ export class Page {
       storage: ctx.storage,
       policy,
       pageFeatures: () => (this.handle ? documentFeatures(this.handle.doc()) : []),
-      stateHost: {
-        viewMeta: (viewId) => this.stateViewMeta(viewId),
-        channelTypeRules: (name) => this.channelTypeRules(name),
-        pendingRecovery: () => {
-          const pending = Boolean(this.stateHandle && this.recoveredState !== this.stateHandle);
-          if (pending && this.pageEditable()) {
-            // Heal the recovery barrier asynchronously after `admit` exits the
-            // state doc's serialized queue so browser retries clear without
-            // waiting for another MCP write.
-            this.ctx.waitUntil(Promise.resolve().then(() => this.recoverState().catch(() => {})));
-          }
-          return pending;
-        },
-        blocked: () => pageState(this.metadata) !== "active" || Boolean(this.recoveryBlocked),
-        chargeRate: (principal, targets) => this.chargeStateFrame(principal, targets),
-      },
+      onStateFrame: (conn, doc, frame) => this.handleStateFrame(conn, doc, frame),
       onRefused: (conn, refusal, { doc, repeats }) => {
         if (conn.trusted) return logFailure(refusal, "plain-host-write");
         logSyncRefused({
@@ -2109,10 +2229,15 @@ export class Page {
       // connection outside presence joins without telling anyone.
       onJoined: (conn, doc, hostMessages) => {
         this.recordSocketJoined(conn, doc);
-        if (hostMessages && conn.ephemeral !== false) {
-          this.broadcastProfiles();
-          this.broadcastActivity();
-          this.broadcastActorSnapshot();
+        if (hostMessages) {
+          if (conn.ephemeral !== false) {
+            this.broadcastProfiles();
+            this.broadcastActivity();
+            this.broadcastActorSnapshot();
+          }
+          if (conn.stateFrames !== false) {
+            this.sendStateSnapshot(conn);
+          }
         }
       },
     });
@@ -2686,7 +2811,6 @@ export class Page {
       ...(this.sourcesHandle
         ? [derivedDocumentId(loadedPageValue(this.sourcesUuid, "sources ID"))]
         : []),
-      ...(this.stateHandle ? [derivedDocumentId(loadedPageValue(this.stateUuid, "state ID"))] : []),
       ...this.servedViews().map(([, entry]) => derivedDocumentId(entry.uuid)),
     ];
   }
@@ -3039,17 +3163,7 @@ export class Page {
   }
 
   async writeViewState(request: Request, identity: PageIdentity, body: PageToolCall) {
-    try {
-      return await pageTools.writeViewState(this, request, identity, body);
-    } catch (error) {
-      // A 4xx validation/conflict/rate-limit refusal throws before journaling
-      // an intent. Only an unexpected or 5xx failure after storage I/O may
-      // have left a pending journal entry requiring recovery.
-      if (!(error instanceof HttpError) || error.status >= 500) {
-        this.recoveredState = undefined;
-      }
-      throw error;
-    }
+    return pageTools.writeViewState(this, request, identity, body);
   }
 
   /** Owner or a valid viewer/editor grant on the deleted metadata. A role

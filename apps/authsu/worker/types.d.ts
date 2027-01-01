@@ -14,4 +14,5 @@ export interface Env {
   UI_ORIGIN: string;
   FIRST_RUN_SECRET?: string;
   AUTH_HMAC_SECRET?: string;
+  OAUTH_SIGNING_KEY?: string;
 }

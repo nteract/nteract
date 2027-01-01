@@ -118,7 +118,7 @@ export interface PageLifecycleHost {
   unwatchContent(): void;
   forgetContent(): Promise<unknown>;
   sourcesDocumentId(): Promise<string>;
-  stateDocumentId(): Promise<string>;
+  purgeState(): Promise<void>;
   storedViewIds(): Promise<string[]>;
   servedViews(): [string, ViewEntry][];
   dropSources(): void;
@@ -610,12 +610,7 @@ async function lifecycleEffect(
           commentsDocumentId(host.commentsUuid),
         );
       if (sourcesId) await loadedPageValue(host.repo, "document repository").delete(sourcesId);
-      if (await host.ctx.storage.get("host/state")) {
-        await loadedPageValue(host.repo, "document repository").delete(
-          await host.stateDocumentId(),
-        );
-        await host.ctx.storage.delete("host/state");
-      }
+      await host.purgeState();
       for (const documentId of viewDocumentIds)
         await loadedPageValue(host.repo, "document repository").delete(documentId);
       host.dropSources();

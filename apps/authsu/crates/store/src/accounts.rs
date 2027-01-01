@@ -9,7 +9,8 @@ use authsu_policy::registration::{InvitationType, OrgRole, ORG_KIND_STANDARD, OR
 use serde::Serialize;
 
 use crate::{
-    BatchExecError, BatchResult, OpMeta, RowDecodeError, SqlValue, Statement, Store, StoreError,
+    BatchExecError, BatchResult, OpMeta, RowDecodeError, RowDecoder, SqlValue, Statement, Store,
+    StoreError,
 };
 
 /// Error code when the advisory invitation lookup fails transiently.
@@ -100,7 +101,8 @@ const INSERT_PERSONAL_ORG_SQL: &str = concat!(
        AND ",
     active_secret_predicate!("?5"),
     " AND i.uses < i.num_invites \
-      AND NOT EXISTS (SELECT 1 FROM invitation_orgs o WHERE o.invitation_id = i.id)",
+      AND NOT EXISTS (SELECT 1 FROM invitation_orgs o WHERE o.invitation_id = i.id) \
+      RETURNING id",
 );
 
 const INSERT_USER_SQL: &str = concat!(
@@ -262,7 +264,7 @@ impl Store<'_> {
     /// Atomically create the personal org (when unbound), user, invitation redemption,
     /// org admin entry (when creator or org-admin invitation), passkey credential,
     /// and audit event.
-    pub async fn create_account(&self, account: &NewAccount) -> Result<(), StoreError> {
+    pub async fn create_account(&self, account: &NewAccount) -> Result<CreatedAccount, StoreError> {
         let stmts = create_account_statements(account)?;
         let outcome = self.exec.exec(&stmts).await;
         decode_create_account(outcome)
@@ -363,6 +365,14 @@ pub fn decode_invitation_offer(
     })
 }
 
+/// Outcome of [`Store::create_account`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CreatedAccount {
+    /// ID of the newly inserted personal organization, or `None` when the
+    /// invitation bound an existing organization.
+    pub personal_org_id: Option<String>,
+}
+
 /// Build the 6-statement atomic batch for [`Store::create_account`].
 pub fn create_account_statements(account: &NewAccount) -> Result<[Statement; 6], StoreError> {
     let metadata_json = serde_json::to_string(&CredentialMetadata {
@@ -456,17 +466,40 @@ pub fn create_account_statements(account: &NewAccount) -> Result<[Statement; 6],
 }
 
 /// Decode the batch outcome of [`create_account_statements`].
+///
+/// Determines whether a personal organization was inserted from `RETURNING id`
+/// rows rather than `meta.changes`, because SQLite (`sqlite3_changes()`) and
+/// Cloudflare D1 (`meta.changes`) disagree on whether trigger writes count.
 pub fn decode_create_account(
     outcome: Result<Vec<BatchResult>, BatchExecError>,
-) -> Result<(), StoreError> {
+) -> Result<CreatedAccount, StoreError> {
     let results = outcome.map_err(|err| REGISTRATION_ACCEPT_OP.classify_write_error(err))?;
-    if results.len() != 6 {
+    let [org_insert, _, _, _, _, _] = results.as_slice() else {
         return Err(REGISTRATION_ACCEPT_OP.defect(format!(
             "create_account batch returned {} results, expected 6",
             results.len()
         )));
-    }
-    Ok(())
+    };
+    let personal_org_id = match org_insert.rows.as_slice() {
+        [] => None,
+        [row] => {
+            let mut decoder = RowDecoder::new(row);
+            let id = decoder
+                .text()
+                .map_err(|e| REGISTRATION_ACCEPT_OP.defect(e.to_string()))?;
+            decoder
+                .finish()
+                .map_err(|e| REGISTRATION_ACCEPT_OP.defect(e.to_string()))?;
+            Some(id)
+        }
+        rows => {
+            return Err(REGISTRATION_ACCEPT_OP.defect(format!(
+                "create_account personal org insert returned {} rows, expected 0 or 1",
+                rows.len()
+            )));
+        }
+    };
+    Ok(CreatedAccount { personal_org_id })
 }
 
 fn nullable_text(value: &str) -> SqlValue {
@@ -792,6 +825,76 @@ mod tests {
             ))),
             Err(StoreError::Defect {
                 code: CODE_INVITATION_CHECK_REJECTED,
+                ..
+            })
+        ));
+    }
+
+    #[test]
+    fn decode_create_account_reads_returning_id_and_rejects_defects() {
+        use super::{decode_create_account, CreatedAccount, CODE_REGISTRATION_ACCEPT_REJECTED};
+
+        let batch_with_org_rows = |rows: Vec<Vec<SqlValue>>| {
+            Ok(vec![
+                BatchResult { changes: 0, rows },
+                BatchResult {
+                    changes: 1,
+                    rows: vec![],
+                },
+                BatchResult {
+                    changes: 1,
+                    rows: vec![],
+                },
+                BatchResult {
+                    changes: 0,
+                    rows: vec![],
+                },
+                BatchResult {
+                    changes: 1,
+                    rows: vec![],
+                },
+                BatchResult {
+                    changes: 1,
+                    rows: vec![],
+                },
+            ])
+        };
+
+        assert_eq!(
+            decode_create_account(batch_with_org_rows(vec![])),
+            Ok(CreatedAccount {
+                personal_org_id: None,
+            })
+        );
+        assert_eq!(
+            decode_create_account(batch_with_org_rows(vec![vec![SqlValue::Text(
+                "org-1".to_owned()
+            )]])),
+            Ok(CreatedAccount {
+                personal_org_id: Some("org-1".to_owned()),
+            })
+        );
+        assert!(matches!(
+            decode_create_account(batch_with_org_rows(vec![
+                vec![SqlValue::Text("org-1".to_owned())],
+                vec![SqlValue::Text("org-2".to_owned())],
+            ])),
+            Err(StoreError::Defect {
+                code: CODE_REGISTRATION_ACCEPT_REJECTED,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decode_create_account(batch_with_org_rows(vec![vec![SqlValue::Integer(1)]])),
+            Err(StoreError::Defect {
+                code: CODE_REGISTRATION_ACCEPT_REJECTED,
+                ..
+            })
+        ));
+        assert!(matches!(
+            decode_create_account(Ok(vec![])),
+            Err(StoreError::Defect {
+                code: CODE_REGISTRATION_ACCEPT_REJECTED,
                 ..
             })
         ));

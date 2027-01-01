@@ -116,6 +116,7 @@ export interface PageHibernationHost {
   sweepingAlarmDeadlines?: boolean;
   storageRefusal(): unknown;
   documentReady(): Promise<void>;
+  viewStateSettled(): Promise<void>;
   broadcastProfiles(): void;
   broadcastActivity(): void;
   supportsHibernation(): boolean;
@@ -291,6 +292,7 @@ export function persistSocketAttachment(host: PageHibernationHost, entry?: Hiber
     sessionCheck: entry.sessionCheck,
     usageState: entry.usageSession.state,
     pageId: host.metadata?.pageId,
+    ...(entry.conn.stateFrames !== undefined && { stateFrames: entry.conn.stateFrames }),
   };
   let attachment = entry.joinedStored ? null : encodeSocketAttachment(fields);
   if (!attachment) {
@@ -666,12 +668,14 @@ export function attachHibernatedSocket(
         access: att.access,
         expiresAt: att.expiresAt,
         joined: att.joined,
+        stateFrames: att.stateFrames ?? false,
       })
     : loadedPageValue(host.plain, "sync host").accept(ws, att.identity, {
         features: att.features,
         formats: att.formats,
         senderId: att.senderId,
         transport: controller.transport,
+        stateFrames: att.stateFrames ?? false,
       });
   assertSocketIdentity(conn);
   const wire = {
@@ -780,6 +784,7 @@ export async function webSocketMessage(
   host.commentInbox?.pump();
   flushUsage(host.env, host.ctx);
   await host.scheduleNextAlarm();
+  if (frame?.t === "state") await host.viewStateSettled();
   await pumpAfterSyncFrame(host, frame);
   // The frame's change was observed once it settled, above.
   await host.armCardDue().catch((error) => logFailure(error, "page-card"));

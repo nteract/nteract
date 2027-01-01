@@ -1,12 +1,6 @@
 # Skip rules for running <repo_root>/../authsu/e2e against the built Rust/WASM Worker.
 # One Go regexp per line; # starts a comment. Remove entries as routes and parity land.
 
-# Tests that create users/orgs trigger profile_pending rows; the outbox worker is not ported yet,
-# so oracle reset()/awaitDelivery() polls for 30s per subtest:
-# - TestFirstRunNeverDisclosesTheSecret
-# - TestFirstRunSingleUseThroughRegistration
-# - TestFirstRunRacesARegistration
-# - TestRegistrationBeginRefusesInvitations (exhausted subtest seeds a user)
-# - TestRegistrationBeginRefusesMalformedCodes (registers Alice at the end, 201 Created)
-# - TestRegistrationFinishHonoursInvitationTimes
-# - TestRegistrationNames / Emails / Transports / RequestEnvelope / OtherInvitationsAreInert / etc.
+# Deliberate divergence: Rust rejects transports: [null] as 400 invalid_field_type instead of
+# mimicking Go encoding/json decoding null elements to "" (-> invalid_credential).
+^TestRegistrationTransports$/^a_null_entry_

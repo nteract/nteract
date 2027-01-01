@@ -322,6 +322,7 @@ function connectPlain(
     Number.isFinite(admittedExpiresAt) &&
     host.isInheritedLeaseEnd(admittedExpiresAt) &&
     admissionReason(leaseExpiryError(identity, admittedExpiresAt)) === "project_lease_expired";
+  const stateFrames = new URL(request.url).searchParams.get("view_state") === "1";
   const attachment =
     host.supportsHibernation() && sessionCheck
       ? encodeSocketAttachment({
@@ -344,6 +345,7 @@ function connectPlain(
           sessionCheck,
           usageState: { name: "open", nextAt: started + 30_000 },
           pageId: host.metadata?.pageId,
+          stateFrames,
         })
       : null;
   // Verify the slimmed attachment identity still satisfies policy before
@@ -426,6 +428,7 @@ function connectPlain(
     readableKinds: terms.readableKinds,
     readOnly: terms.readOnly,
     ephemeral: terms.ephemeral,
+    stateFrames,
   });
   const wire = {
     disconnect: async (code?: number, reason?: string) =>

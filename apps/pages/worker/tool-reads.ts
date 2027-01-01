@@ -19,10 +19,10 @@ import { listSources, readSource } from "../model/sources-doc.ts";
 import { PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { readView, viewSummary } from "../model/view-doc.ts";
-import { stateSeq } from "../model/view-state-doc.ts";
 import {
   channelValue,
   readViewLiveState,
+  stateSeq,
   viewStateMetaFromRecord,
   type ViewStateDocShape,
 } from "../shared/view-state.ts";

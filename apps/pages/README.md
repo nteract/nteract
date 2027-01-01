@@ -120,7 +120,7 @@ component's attributes, `viewer/component-data.ts` computes what it shows, and
   style. Both accept `weight="bold"`, `weight="normal"` and semantic `color`.
   Use a heading for a prominent number, e.g. `## <Stat channel="demo.count" /> launches`.
 - **Shared numbers:** `<Stat channel="demo.count" format="compact" />` follows
-  the numeric value of a channel in this Page’s `pages.state` document. Set it
+  the numeric value of a channel in this Page’s shared view state. Set it
   from a linked view or with `set_view_state`. A missing, reset or nonnumeric
   value draws a dash. A view’s local default does not initialize the channel.
   A channel Stat accepts `format`, `weight` and `color`.

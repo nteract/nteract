@@ -1,0 +1,67 @@
+{
+  "spec": "quint/producer_queue.qnt",
+  "main": "producer_queue",
+  "quint_version": "0.35.1",
+  "generated_at": "2027-01-01T09:29:58.516Z",
+  "verify": {
+    "passed": true,
+    "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+    "quint_version": "0.35.1"
+  },
+  "traces": {
+    "obsBadMarkerSkippedForValid.itf.json": {
+      "itf_sha256": "666293f9927b6ce125d410ffd99c4c81c1f5d6301edc51b8925b0371b5184f17",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:29:18.634Z"
+    },
+    "obsConcurrentSameMarkerSuperseded.itf.json": {
+      "itf_sha256": "dd7947e100ed2a156f0d8d481eb89879c8c8c46bbad67f331cc8a21eb97c4203",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:27:36.149Z"
+    },
+    "obsDeliveredDirectly.itf.json": {
+      "itf_sha256": "f361e852d36084af03d7389c6e2e07d5a14333011bfb141175ef54237c1b9aa4",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:25:19.788Z"
+    },
+    "obsDeliveredViaRetry.itf.json": {
+      "itf_sha256": "be4b703641bafca8d05af22cf682f19a264256a7dbfddb3680d61b277b5e279f",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:25:53.805Z"
+    },
+    "obsDrainCircuitBreakerTripped.itf.json": {
+      "itf_sha256": "7ea1431344f9bcc81f2b0b8c43ec10ee6e5b022aeef0c024805acea188fd80b1",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:28:08.936Z"
+    },
+    "obsDuplicateAfterClearFailure.itf.json": {
+      "itf_sha256": "610693bafbb5b12a68cf2b0fed8edc279210b157175ec366f6032cd173459bf9",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:26:28.755Z"
+    },
+    "obsNotifyAndDrainCascade.itf.json": {
+      "itf_sha256": "59cad575ff32b0badfd79c2fd1ef672ee52ed7f8c9a524f58389f49066492be2",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:29:58.516Z"
+    },
+    "obsSupersededMarkerSurvives.itf.json": {
+      "itf_sha256": "980cdfdbebd101c84f4b86c30a4ba810b1418d85c0d4bbc27300c1ea7afe7b4f",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:27:03.226Z"
+    },
+    "obsSupersededResetsIOFailures.itf.json": {
+      "itf_sha256": "d24a38ffa3996e925cb4a8faa03768397dab88b1dae7479d4a019abf998c2830",
+      "spec_sha256": "e563183d067371d753c8d990a97f69c48c7f858995ae368058ebbfa1f703aeb3",
+      "quint_version": "0.35.1",
+      "generated_at": "2027-01-01T09:28:42.256Z"
+    }
+  }
+}

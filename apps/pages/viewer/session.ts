@@ -79,9 +79,9 @@ import { PageSourceStore } from "./page-source-store.ts";
 import {
   derivedDocumentId,
   sourcesDocUuid,
-  stateDocUuid,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
+import { ViewStateClient } from "./view-state-store.ts";
 import { TableReplicas } from "./table-replicas.ts";
 import { liveTableSources } from "./table-source.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
@@ -235,6 +235,7 @@ type Connection = {
   recovery: { code: string; message: string } | undefined;
   trash?: unknown;
   documents: Record<string, unknown> | undefined;
+  view_state?: { seq: number; values: Record<string, string> };
   peerProfiles: Record<string, Partial<ActorProfile>>;
   activity?: unknown;
   actorProfiles?: unknown;
@@ -249,6 +250,20 @@ function connectionResponse(
 ): Connection {
   if (typeof value.serverSenderId !== "string") throw Error("Missing host sender ID");
   const recovery = value.recovery;
+  const rawViewState = value.view_state;
+  const view_state =
+    plainObject(rawViewState) &&
+    typeof rawViewState.seq === "number" &&
+    plainObject(rawViewState.values)
+      ? {
+          seq: rawViewState.seq,
+          values: Object.fromEntries(
+            Object.entries(rawViewState.values).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          ),
+        }
+      : undefined;
   return {
     ...value,
     identity,
@@ -258,6 +273,7 @@ function connectionResponse(
     commentsDocumentId:
       typeof value.commentsDocumentId === "string" ? value.commentsDocumentId : undefined,
     documents: plainObject(value.documents) ? value.documents : undefined,
+    view_state,
     recovery:
       plainObject(recovery) &&
       typeof recovery.code === "string" &&
@@ -888,16 +904,14 @@ export class PageSession {
       ...lookups,
       derive: async () => derivedDocumentId(await sourcesDocUuid(pageId)),
     });
-    this.viewState = new HostDocReplica({
-      ...lookups,
-      derive: async () => derivedDocumentId(await stateDocUuid(pageId)),
-      onAckedChange: () => {
-        if (!this.viewState.hasUnacked()) {
-          this.#clearStateRetry();
-          this.#stateReappliedFrontier = null;
-        }
-        this.emit();
+    this.viewState = new ViewStateClient({
+      send: (r, op) => {
+        const docId = this.handle?.documentId ?? this.connection?.documentId;
+        if (!docId || !this.backend) return false;
+        return this.backend.sendState(docId, r, op);
       },
+      scheduler,
+      onAckedChange: () => this.emit(),
     });
     this.localViewState = createLocalViewState(this.viewState.doc$);
     this.views = new ViewReplicas({
@@ -1004,24 +1018,13 @@ export class PageSession {
   openSources() {
     if (this.hidden || !this.connection || !this.backend) return;
     this.sources.discovered(this.connection);
-    this.viewState.discovered(this.connection, "state", "pages.state");
     this.views.connected();
     this.tables.connected();
   }
 
-  #stateRetryTimer: Subscription | undefined;
-  #stateRetryAttempts = 0;
-  #stateReappliedFrontier: string | null = null;
   #hadWriteAuthority = false;
   #stateViews = new Set<import("../shared/view-state.ts").ViewStateMeta>();
   #stateWriters = new Set<{ flush: () => void; hasPending: () => boolean }>();
-  #stateReapply: ((beforeDoc: ClientDoc, ackedDoc: ClientDoc) => ClientDoc | void) | undefined;
-
-  #clearStateRetry() {
-    this.#stateRetryTimer?.unsubscribe();
-    this.#stateRetryTimer = undefined;
-    this.#stateRetryAttempts = 0;
-  }
 
   #hasBufferedStateWrites() {
     for (const writer of this.#stateWriters) {
@@ -1034,42 +1037,25 @@ export class PageSession {
     for (const writer of this.#stateWriters) writer.flush();
   }
 
-  /** Whether this editor has local `pages.state` changes not yet host-acked
+  /** Whether this editor has local view-state writes not yet host-acked
    * (including edits still buffered while editing is paused for a reload). */
   hasUnsentViewState() {
     const authorized = Boolean(this.credentialCanWrite && this.access?.canWrite);
-    return authorized && (this.viewState.hasUnacked() || this.#hasBufferedStateWrites());
+    return authorized && (this.viewState.hasPending() || this.#hasBufferedStateWrites());
   }
 
-  /** Writable PlainSync handle adapter passed to mounted editor views. */
+  /** Writable WebSocket view-state adapter passed to mounted editor views. */
   readonly writeViewState: import("./state-writer.ts").ViewStateWriteHost = {
-    doc: () =>
-      this.viewState.doc as import("../shared/view-state.ts").ViewStateDocShape | undefined,
+    doc: () => this.viewState.doc,
     isReady: () => this.viewState.isReady(),
     whenReady: (signal) => this.viewState.whenReady(signal),
-    change: (callback) => {
-      if (!this.canWrite) return null;
-      const stored = this.viewState.change(
-        callback as unknown as (doc: Record<string, unknown>) => void,
-      );
-      if (!stored) return null;
-      const receipt = this.receiptState;
-      Promise.resolve(stored).catch((error) => {
-        if (
-          !this.alive ||
-          !receipt ||
-          receipt !== this.receiptState ||
-          receipt.revision !== this.receiptRevision
-        )
-          return;
-        const message = error instanceof Error ? error.message : String(error);
-        this.localProblem = message;
-        this.problem = message;
-        this.showReceiptState();
-      });
-      return stored;
+    commit: (op, delta) => {
+      if (!this.canWrite) return false;
+      const accepted = this.viewState.commit(op, delta);
+      if (accepted) this.emit();
+      return accepted;
     },
-    flush: () => this.outbound.flush(),
+    flush: () => {},
     mountedViews: this.#stateViews,
     trackView: (view, signal) => {
       if (signal.aborted) return;
@@ -1081,64 +1067,7 @@ export class PageSession {
       this.#stateWriters.add(writer);
       signal.addEventListener("abort", () => this.#stateWriters.delete(writer), { once: true });
     },
-    registerReapply: (fn) => {
-      this.#stateReapply = fn as (beforeDoc: ClientDoc, ackedDoc: ClientDoc) => ClientDoc | void;
-    },
   };
-
-  #handleStateRefusal(stateDocId: string, evidence: SyncRefusalEvent) {
-    const backend = this.backend;
-    if (!backend) return;
-    // SyncClient owns dependency recovery; rolling back here would discard the
-    // history being recovered.
-    if (evidence.code === "missing_dependencies") return;
-    if (
-      evidence.code === "state_rate_limited" ||
-      evidence.code === "page_recovery_blocked" ||
-      evidence.code === "io"
-    ) {
-      const delays = [250, 500, 1000, 2000, 4000];
-      const attempt = this.#stateRetryAttempts;
-      if (attempt >= delays.length) return;
-      this.#stateRetryAttempts = attempt + 1;
-      this.#stateRetryTimer?.unsubscribe();
-      this.#stateRetryTimer = timer(delays[attempt], this.scheduler).subscribe(() => {
-        this.#stateRetryTimer = undefined;
-        if (!this.alive || this.hidden || this.backend !== backend) return;
-        void backend.synchronizeTree(stateDocId).catch(() => {});
-      });
-      return;
-    }
-    const contentRefusal =
-      evidence.code === "invalid_state" ||
-      evidence.code === "state_stale_view" ||
-      evidence.code === "state_too_large";
-    const terminalRollback =
-      contentRefusal ||
-      evidence.code === "history_capacity" ||
-      evidence.code === "schema_unsupported" ||
-      evidence.code === "unsupported_feature" ||
-      evidence.code === "malformed_change" ||
-      evidence.code === "actor_claimed" ||
-      evidence.code === "invalid_principal" ||
-      evidence.code === "merge_conflict" ||
-      evidence.code === "outdated_form" ||
-      evidence.code === "request_rejected" ||
-      evidence.code === "host_only";
-    if (!terminalRollback) return;
-    this.#clearStateRetry();
-    // Allow at most one reapply attempt per host-acked frontier so a stale
-    // mount or unmounted consumer rule can never spin refuse -> rollback -> reapply.
-    const frontier = backend.ackedHeads(stateDocId)?.join(",") ?? "";
-    const allowReapply = contentRefusal && this.#stateReappliedFrontier !== frontier;
-    if (allowReapply) this.#stateReappliedFrontier = frontier;
-    const reapply = allowReapply ? this.#stateReapply : undefined;
-    queueMicrotask(() => {
-      if (!this.alive || this.backend !== backend) return;
-      backend.rollbackToAcked(stateDocId, reapply ? { reapply } : undefined);
-      this.emit();
-    });
-  }
   get alive() {
     return isLive(this.phase$.snapshot());
   }
@@ -1534,8 +1463,7 @@ export class PageSession {
     // capture or the archive. Their synced bytes stay in the replica's
     // database, as the Page's and comments' do.
     this.sources.retire();
-    this.#clearStateRetry();
-    this.viewState.retire();
+    this.viewState.onWriteAuthorityLost();
     this.views.retire();
     this.tables.close();
     let live = this.closedRecovery;
@@ -1905,19 +1833,14 @@ export class PageSession {
     const prevWriteAuthority = this.#hadWriteAuthority;
     this.#hadWriteAuthority = hasWriteAuthority;
     this.canWrite = pageContent && hasWriteAuthority;
-    // Roll back unacked pages.state edits only on confirmed loss of write
-    // authority — never when editing is temporarily paused (e.g. reload gate).
-    if (prevWriteAuthority && !hasWriteAuthority && this.viewState.hasUnacked()) {
-      const stateDocId = this.viewState.documentId();
-      const backend = this.backend;
-      if (stateDocId && backend) {
-        queueMicrotask(() => {
-          if (this.backend === backend && !this.#hadWriteAuthority && this.viewState.hasUnacked()) {
-            backend.rollbackToAcked(stateDocId);
-            this.emit();
-          }
-        });
-      }
+    // Drop pending view-state writes only on confirmed loss of write authority,
+    // never when editing is temporarily paused (e.g. reload gate). Keep
+    // `writeAuthority` true while paused so reconnects and retries still drain
+    // already-accepted edits.
+    if (prevWriteAuthority && !hasWriteAuthority) {
+      this.viewState.onWriteAuthorityLost();
+    } else {
+      this.viewState.setWriteAuthority(hasWriteAuthority);
     }
     // Comments are written to the comments document, so they wait until the
     // install adopts the handle (`commentsView` live, never during `installing`)
@@ -1945,6 +1868,7 @@ export class PageSession {
   }
   disconnectSockets() {
     this.clearPresence();
+    this.viewState.onDisconnected();
     const sockets = [...this.sockets];
     this.sockets.clear();
     for (const socket of sockets) socket.close();
@@ -1955,6 +1879,7 @@ export class PageSession {
     // callback from that retired connection must not reconnect its successor.
     if (!this.sockets.delete(socket)) return;
     this.clearPresence();
+    this.viewState.onDisconnected();
     this.catchUp.disconnected();
     const admittedAt = this.socketAdmittedAt.get(socket);
     const stable = admittedAt !== undefined && this.now() - admittedAt >= STABLE_CONNECTION_MS;
@@ -2242,11 +2167,6 @@ export class PageSession {
   }
   observeRefusal(evidence: SyncRefusalEvent) {
     if (!this.alive || this.hidden || !evidence.correlated) return;
-    const stateDocId = this.viewState.documentId();
-    if (!evidence.fatal && stateDocId && evidence.doc === treeIdForDocument(stateDocId)) {
-      this.#handleStateRefusal(stateDocId, evidence);
-      return;
-    }
     this.refusalEvidence = evidence;
     if (
       evidence.code === "schema_unsupported" &&
@@ -2834,6 +2754,11 @@ export class PageSession {
     });
     this.backend = backend;
     this.repo = backend;
+    backend.onState((frame) => {
+      if (this.backend === backend && this.alive && !this.hidden) {
+        this.viewState.onFrame(frame);
+      }
+    });
   }
   /** Merge a stored checkpoint into this replica before a lookup. */
   async storeCheckpoint(id: string | Uint8Array, doc: ClientDoc) {
@@ -3156,6 +3081,7 @@ export class PageSession {
     this.receiveActorProfiles(this.connection, { replace: true });
     this.presencePaused = false;
     this.receiveActivity(present(this.connection, "discovery").activity, { initial: true });
+    this.viewState.seed(present(this.connection, "discovery").view_state ?? null);
     return this.openPlainConnection();
   }
   /** openConnection's socket: plain Automerge sync frames (sync/wire.ts)
@@ -3198,6 +3124,7 @@ export class PageSession {
       present(this.backend, "sync backend").addConnection(transport, {
         hostId: present(this.connection, "discovery").serverSenderId,
       });
+      this.viewState.onConnected(this.#hadWriteAuthority);
       this.socketAdmittedAt.set(socket, this.now());
       if (this.handle) {
         this.openComments();
@@ -4574,7 +4501,6 @@ export class PageSession {
       // The replica goes, and with it any comments, sources or view lookup.
       this.commentsOpen({ type: "close" });
       this.sources.close();
-      this.#clearStateRetry();
       this.viewState.close();
       this.views.close();
       this.tables.close();

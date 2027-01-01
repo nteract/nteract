@@ -1,22 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import * as A from "@automerge/automerge";
 import { TestScheduler } from "rxjs/testing";
 import {
   createViewStateWriter,
   initialWriterState,
-  reapplyValidStateKeys,
   stateWriterTransition,
 } from "./state-writer.ts";
-import { stateGenesis } from "../model/view-state-doc.ts";
-import { stateDocUuid } from "../shared/document-ids.ts";
-import { channelStateKey, viewStateKey } from "../shared/view-state.ts";
-
-const PAGE_ID = "33333333-3333-4333-8333-333333333333";
+import { applyStateDelta, channelStateKey, viewStateKey } from "../shared/view-state.ts";
 
 const viewMeta = {
   view_id: "controls",
-  revision: "1",
+  view_revision: "1",
   state: { total: 0, threshold: 0.5, readonlyCh: "x" },
   persistence: {
     total: { scope: "channel", name: "confetti.total", type: "number", mode: "read-write" },
@@ -72,25 +66,26 @@ test("stateWriterTransition commits leading edge at 0ms, coalesces during coolin
   ]);
 });
 
-test("createViewStateWriter commits clicks at 0ms, coalesces slider drags, never prunes newer generations, and reports local rejections", async () => {
+test("createViewStateWriter commits clicks at 0ms, coalesces slider drags, carries view_revision, and reports local rejections", () => {
   const scheduler = new TestScheduler((a, b) => assert.deepEqual(a, b));
-  let doc = stateGenesis(await stateDocUuid(PAGE_ID));
   const newerGenKey = viewStateKey("controls", "root", "threshold", 2);
-  doc = A.change(doc, (d) => {
-    d.values[newerGenKey] = new A.ImmutableString("0.99");
-  });
+  let doc = { format: 1, seq: 0, values: { [newerGenKey]: "0.99" } };
 
-  let commits = 0;
+  const ops = [];
   let flushes = 0;
   let rejections = 0;
   const host = {
     doc: () => doc,
     isReady: () => true,
     whenReady: async () => true,
-    change: (fn) => {
-      commits++;
-      doc = A.change(doc, fn);
-      return Promise.resolve();
+    commit: (op, delta) => {
+      ops.push(op);
+      doc = {
+        format: 1,
+        seq: doc.seq + 1,
+        values: applyStateDelta(doc.values, delta.sets, delta.deletes),
+      };
+      return true;
     },
     flush: () => {
       flushes++;
@@ -111,34 +106,45 @@ test("createViewStateWriter commits clicks at 0ms, coalesces slider drags, never
 
   // Discrete click commits synchronously at 0 ms; read-only channels are ignored.
   writer.propose({ total: 1, readonlyCh: "ignored" });
-  assert.equal(commits, 1);
-  assert.equal(String(doc.values[channelStateKey("confetti.total", 1)]), "1");
+  assert.equal(ops.length, 1);
+  assert.deepEqual(ops[0], {
+    view_id: "controls",
+    state_since: { total: 1 },
+    patch: { total: 1 },
+  });
+  assert.equal(doc.values[channelStateKey("confetti.total", 1)], "1");
   assert.equal(doc.values[channelStateKey("readonly.ch", 1)], undefined);
-  assert.equal(
-    String(doc.values[newerGenKey]),
-    "0.99",
-    "browser writes never prune other generations",
-  );
+  assert.equal(doc.values[newerGenKey], "0.99", "browser writes never prune other generations");
 
   // Rapid drag events during 80 ms coalesce window hold `hasLocalKey` and emit 1 commit at 80 ms.
   writer.propose({ total: 2 });
   writer.propose({ total: 3 });
-  writer.propose({ total: 4 });
-  assert.equal(commits, 1);
+  writer.propose({ total: 4, threshold: 0.75 });
+  assert.equal(ops.length, 1);
   assert.equal(writer.hasLocalKey("total"), true);
   scheduler.flush();
-  assert.equal(commits, 2);
-  assert.equal(String(doc.values[channelStateKey("confetti.total", 1)]), "4");
+  assert.equal(ops.length, 2);
+  assert.deepEqual(ops[1], {
+    view_id: "controls",
+    state_since: { total: 1, threshold: 1 },
+    patch: { total: 4, threshold: 0.75 },
+  });
+  assert.equal(doc.values[channelStateKey("confetti.total", 1)], "4");
   assert.equal(writer.hasLocalKey("total"), false);
 
-  // Local validation failure calls onRejected without mutating Automerge.
+  // Local validation failure calls onRejected without committing.
   writer.propose({ total: "not-a-number" });
-  assert.equal(commits, 2);
+  assert.equal(ops.length, 2);
   assert.equal(rejections, 1);
 
-  // Reset commits immediately at 0 ms.
-  writer.reset(["total"]);
-  assert.equal(commits, 3);
+  // Reset commits immediately at 0 ms and fences all touched persisted keys by state_since.
+  writer.reset(["total", "threshold"]);
+  assert.equal(ops.length, 3);
+  assert.deepEqual(ops[2], {
+    view_id: "controls",
+    state_since: { total: 1, threshold: 1 },
+    reset: ["total", "threshold"],
+  });
   assert.equal(doc.values[channelStateKey("confetti.total", 1)], undefined);
 
   // Flush triggers transport flush.
@@ -147,58 +153,11 @@ test("createViewStateWriter commits clicks at 0ms, coalesces slider drags, never
   writer.close();
 });
 
-test("reapplyValidStateKeys keeps unrelated valid edits and drops stale-generation keys", async () => {
-  const kStale = viewStateKey("controls", "root", "threshold", 1);
-  const kValid = channelStateKey("confetti.total", 1);
-  const acked = stateGenesis(await stateDocUuid(PAGE_ID));
-  const before = A.change(A.clone(acked), (d) => {
-    d.values[kStale] = new A.ImmutableString("0.7");
-    d.values[kValid] = new A.ImmutableString("12");
-  });
-
-  // Mounted view now has threshold at gen 2, so gen 1 is dropped while valid channel survives.
-  const upgradedMeta = { ...viewMeta, state_since: { threshold: 2 } };
-  const reapplied = reapplyValidStateKeys(before, A.clone(acked), new Set([upgradedMeta]));
-  assert.ok(reapplied);
-  assert.equal(reapplied.values[kStale], undefined);
-  assert.equal(String(reapplied.values[kValid]), "12");
-
-  // Reapplying > 16 offline keys splits them into host-legal Automerge changes (<= 16 keys each).
-  const manyPersistence = {};
-  const manyState = {};
-  const manySince = {};
-  for (let i = 0; i < 20; i++) {
-    manyPersistence[`k${i}`] = { scope: "shared", type: "number" };
-    manyState[`k${i}`] = 0;
-    manySince[`k${i}`] = 1;
-  }
-  const manyMeta = {
-    view_id: "many",
-    revision: "1",
-    state: manyState,
-    persistence: manyPersistence,
-    state_since: manySince,
-  };
-  const acked2 = stateGenesis(await stateDocUuid(PAGE_ID));
-  const before2 = A.change(A.clone(acked2), (d) => {
-    for (let i = 0; i < 20; i++) {
-      d.values[viewStateKey("many", "root", `k${i}`, 1)] = new A.ImmutableString(String(i + 1));
-    }
-  });
-  const reapplied2 = reapplyValidStateKeys(before2, A.clone(acked2), new Set([manyMeta]));
-  assert.ok(reapplied2);
-  const changes = A.getChangesSince(reapplied2, A.getHeads(acked2));
-  assert.equal(changes.length, 2, "20 reapplied keys split into 2 host-legal changes");
-  for (const bytes of changes) {
-    assert.ok(A.decodeChange(bytes).ops.length <= 16);
-  }
-});
-
-test("createViewStateWriter splits coalesced patches by byte size and treats null change() as rejection", async () => {
+test("createViewStateWriter splits coalesced patches by byte size and treats false commit() as rejection", () => {
   const scheduler = new TestScheduler((a, b) => assert.deepEqual(a, b));
   const bigMeta = {
     view_id: "big",
-    revision: "1",
+    view_revision: "1",
     state: { a: "", b: "" },
     persistence: {
       a: { scope: "shared", type: "string" },
@@ -206,19 +165,23 @@ test("createViewStateWriter splits coalesced patches by byte size and treats nul
     },
     state_since: { a: 1, b: 1 },
   };
-  let doc = stateGenesis(await stateDocUuid(PAGE_ID));
+  let doc = { format: 1, seq: 0, values: {} };
   let commits = 0;
-  let allowChange = true;
+  let allowCommit = true;
   let rejections = 0;
   const host = {
     doc: () => doc,
     isReady: () => true,
     whenReady: async () => true,
-    change: (fn) => {
-      if (!allowChange) return null;
+    commit: (_op, delta) => {
+      if (!allowCommit) return false;
       commits++;
-      doc = A.change(doc, fn);
-      return Promise.resolve();
+      doc = {
+        format: 1,
+        seq: doc.seq + 1,
+        values: applyStateDelta(doc.values, delta.sets, delta.deletes),
+      };
+      return true;
     },
     flush: () => {},
     mountedViews: new Set([bigMeta]),
@@ -244,8 +207,8 @@ test("createViewStateWriter splits coalesced patches by byte size and treats nul
   assert.equal(commits, 3, "two 3 KiB patches split into two legal commits");
   assert.equal(rejections, 0);
 
-  // Returning null from host.change() invokes onRejected so the frame restores.
-  allowChange = false;
+  // Returning false from host.commit() invokes onRejected so the frame restores.
+  allowCommit = false;
   writer.propose({ a: "denied" });
   assert.equal(rejections, 1);
   writer.close();
