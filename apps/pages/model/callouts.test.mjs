@@ -17,7 +17,7 @@ import { Paragraph, decode, encode } from "./wordgard-doc.ts";
 const textPath = (id) => ["blocks", id, "richText"];
 import { parseMarkdown } from "./markdown-import.ts";
 import { exportMarkdown as treeMarkdown } from "./markdown-serializer.ts";
-import { scanMarkdown } from "./markdown-scan.ts";
+import { scanMarkdown, unsupportedMarkdown, unsupportedMarkdownError } from "./markdown-scan.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { projectReadContent } from "./read-content.ts";
 import { validateRichSpans } from "./richtext-spans.ts";
@@ -362,6 +362,37 @@ test("fences on list marker lines inside Callout and large unclosed opener runs 
   const started = performance.now();
   assert.ok(scanMarkdown(unclosedRun).found.length > 0);
   assert.ok(performance.now() - started < 500, "unclosed callout scan stayed linear");
+});
+
+test("malformed multi-line Callout tag placement gets a targeted line-break hint under unsupported_markdown", () => {
+  const cases = [
+    '<Callout tone="warning">**Pause.** Tray 4 is empty.\n\n- Use Tray 1.\n</Callout>',
+    '<Callout tone="warning">\n**Pause.** Tray 4 is empty.\n\n- Use Tray 1.</Callout>',
+    '<Callout tone="warning">**Pause.** Tray 4 is empty.\n\n- Use Tray 1.</Callout>',
+  ];
+  for (const md of cases) {
+    const found = unsupportedMarkdown(md);
+    assert.ok(found, `expected refusal for ${md}`);
+    assert.equal(found.construct, "multiline-callout");
+    const err = unsupportedMarkdownError(found);
+    assert.equal(err.code, "unsupported_markdown");
+    assert.match(err.message, /This Callout has multiple lines/);
+    assert.match(err.message, /opening <Callout \.\.\.> on its own line/);
+    assert.match(err.message, /including any lists/);
+    assert.match(err.message, /<\/Callout> on its own line/);
+    assert.match(err.message, /Retry with a fresh nonce/);
+  }
+
+  // Non-delimiter failures stay regular "html" (no misleading line-break advice).
+  for (const nonDelimiter of [
+    '<Callout tone="warning">Never closed',
+    '<Callout tone="purple">Bad tone\n\n- item\n</Callout>',
+    '- <Callout tone="info">\nUnder-indented\n</Callout>',
+  ]) {
+    const found = unsupportedMarkdown(nonDelimiter);
+    assert.ok(found);
+    assert.equal(found.construct, "html");
+  }
 });
 
 test("validateCommentSpans rejects stored callout markers", () => {

@@ -141,7 +141,7 @@ export const CORE_GUIDES = Object.freeze([
     path: "/llms/rich-content.txt",
     title: "Rich content and Markdown",
     description:
-      "Supported Markdown marks, text colors, background highlights, links, autolinks, headings, footnotes, math, Mermaid, tables, and typed read fields.",
+      "Supported Markdown marks, callouts, text colors, background highlights, links, autolinks, headings, footnotes, math, Mermaid, tables, and typed read fields.",
   },
   {
     path: "/llms/images-and-datasets.txt",
