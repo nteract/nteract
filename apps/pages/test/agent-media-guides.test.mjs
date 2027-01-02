@@ -15,6 +15,7 @@ import { inspectOutputAsset } from "../shared/output-assets.ts";
 import { INLINE_SOURCE_MEDIA_TYPES } from "../shared/sources.ts";
 import { validateViewOperation } from "../model/view-doc.ts";
 import { validateEditFields, validateNodeInsertion } from "../model/page.ts";
+import { prepareStateMutation } from "../shared/view-state.ts";
 import { OUTPUT_STYLE_VARIABLES } from "@nteract/output-frame/context";
 import { transpileJsx } from "@nteract/output-frame/jsx";
 import { standardImports } from "../shared/widget-imports.ts";
@@ -223,9 +224,7 @@ test("published tool examples pass current source and view validators", () => {
             validateViewOperation(op);
             views++;
           } else if (op.op === "set_view_state") {
-            validateEditFields(op);
-            assert.ok(op.channel || op.view_id, "set_view_state names a target");
-            assert.ok(op.patch || op.reset, "set_view_state carries patch or reset");
+            prepareStateMutation({}, op);
           } else if (op.op === "insert_markdown") {
             // The new-Page recipe appends prose between views.
             validateEditFields(op);

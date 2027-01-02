@@ -581,7 +581,7 @@ export default { render: createRender(Distribution) };
 
 ## Before-and-after comparison SVG with D3
 
-Direct-labeled horizontal comparison bars let readers verify every claim without hovering. Pair \`var(--muted-foreground)\` for the baseline with \`var(--chart-2)\` for the updated run and \`var(--foreground)\` + \`var(--font-sans)\` for legible labels in both themes.
+Direct-labeled horizontal comparison bars let readers verify every claim without hovering. Pair \`var(--muted-foreground)\` for the baseline with \`var(--figure-accent)\` for the updated run and \`var(--foreground)\` + \`var(--output-ui-font)\` for legible labels in both themes.
 
 \`\`\`js
 import { createRender } from "@nteract/view";
@@ -599,7 +599,7 @@ function BeforeAfter() {
   return (
     <Figure>
       <FigureHeader title="Stage p95 latency" meta="ms · Before vs. after" />
-      <svg viewBox={"0 0 " + w + " " + h} style={{ width: "100%", fontFamily: "var(--font-sans)" }} fontSize="12">
+      <svg viewBox={"0 0 " + w + " " + h} style={{ width: "100%", fontFamily: "var(--output-ui-font)" }} fontSize="12">
         {stages.map((d, i) => {
           const y = 8 + i * row;
           const pct = Math.round(((d.after - d.before) / d.before) * 100);
@@ -608,7 +608,7 @@ function BeforeAfter() {
               <text x={left - 8} y={16} textAnchor="end" fill="var(--foreground)">{d.name}</text>
               <rect x={left} y={0} width={x(d.before) - left} height={11} rx={2} fill="var(--muted-foreground)" opacity={0.45} />
               <text x={x(d.before) + 6} y={9} fill="var(--muted-foreground)">{d.before} ms</text>
-              <rect x={left} y={14} width={x(d.after) - left} height={11} rx={2} fill="var(--chart-2)" />
+              <rect x={left} y={14} width={x(d.after) - left} height={11} rx={2} fill="var(--figure-accent)" />
               <text x={x(d.after) + 6} y={23} fill="var(--foreground)" fontWeight="600">{d.after} ms ({pct}%)</text>
             </g>
           );
@@ -837,7 +837,7 @@ A newer file ends reads of the old one, so ignore a stale read's error. An uncau
 Drive inline \`<Text channel="..." />\` and \`<Stat channel="..." />\` figures in the surrounding Page from a real interactive chart or figure (avoid standalone control-only iframes). Always pass the local alias from \`persistence\` to \`useChannel("<alias>")\`, not the dotted global channel name:
 
 \`\`\`js
-import { createRender, useChannel } from "@nteract/view";
+import { createRender, useChannel, useModel } from "@nteract/view";
 import * as Plot from "@observablehq/plot";
 import { Figure, FigureControls, FigureHeader, FigurePlot } from "@/components/ui/figure";
 
@@ -847,16 +847,16 @@ const REGIONS = [
   { region: "West", total: 21500, delta: 0.17 },
 ];
 function RegionFigure() {
-  const [region, setRegion] = useChannel("region");
-  const [, setTotal] = useChannel("total");
-  const [, setDelta] = useChannel("delta");
+  const model = useModel();
+  const [region] = useChannel("region");
   const active = REGIONS.find((r) => r.region === region)?.region ?? "North";
   const choose = (next) => {
     const row = REGIONS.find((r) => r.region === next);
     if (!row) return;
-    setRegion(row.region);
-    setTotal(row.total);
-    setDelta(row.delta);
+    model.set("region", row.region);
+    model.set("total", row.total);
+    model.set("delta", row.delta);
+    model.save_changes();
   };
   return (
     <Figure>
