@@ -9,12 +9,19 @@ export const starters = {
   decision: { label: "Decision doc", title: "Invites or open sign-up?" },
   research: { label: "Research log", title: "Run 41: warm-up by region" },
   meeting: { label: "Meeting notes", title: "Monday sync" },
-  explainer: { label: "How it works", title: "How a query is answered" },
+  explainer: { label: "Explainer", title: "How a query is answered" },
   trip: { label: "Trip plan", title: "Three days by the coast" },
 } as const;
 
 export type StarterId = keyof typeof starters;
 export const starterIds = Object.keys(starters) as StarterId[];
+export const defaultStarterIds: readonly StarterId[] = Object.freeze([
+  "weekly",
+  "decision",
+  "research",
+  "meeting",
+  "explainer",
+]);
 export function isStarter(value: unknown): value is StarterId {
   return typeof value === "string" && Object.hasOwn(starters, value);
 }
@@ -49,7 +56,7 @@ export function starterId(value: unknown): StarterId | null {
 /** Deployments can choose the starters and their order. An empty list hides
  * the screen's examples. An id this set replaced selects its successor. */
 export function configuredStarters(value: unknown): StarterId[] {
-  if (typeof value !== "string") return starterIds;
+  if (typeof value !== "string") return [...defaultStarterIds];
   return [
     ...new Set(
       value

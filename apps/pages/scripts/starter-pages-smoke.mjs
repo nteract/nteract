@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import { writeFile } from "node:fs/promises";
 import { expect } from "@playwright/test";
-import { starterIds, starters } from "../shared/starter-pages.ts";
+import { defaultStarterIds, starters } from "../shared/starter-pages.ts";
 import { starterContent } from "../shared/starter-content.ts";
 import { api, launchSmokeBrowser, restartHost, signIn, smokeEnv, tool } from "./smoke-harness.ts";
 
@@ -41,7 +41,7 @@ try {
   const place = waiting.locator(".get-started-examples");
   const before = await place.boundingBox();
   release();
-  await expect(waiting.getByRole("tab")).toHaveCount(starterIds.length);
+  await expect(waiting.getByRole("tab")).toHaveCount(defaultStarterIds.length);
   const after = await place.boundingBox();
   assert.ok(
     before && after && Math.abs(before.height - after.height) <= 24,
@@ -54,7 +54,7 @@ try {
   const screen = owner.getByRole("region", { name: "Get started" });
   const tabs = screen.getByRole("tab");
   const preview = screen.locator(".get-started-preview");
-  await expect(tabs).toHaveCount(starterIds.length);
+  await expect(tabs).toHaveCount(defaultStarterIds.length);
   await expect(tabs.first()).toHaveAttribute("aria-selected", "true");
   await expect(owner.locator(".library-options")).toHaveCount(0);
   await expect(screen.getByText(`“${starterContent.weekly.prompt}”`)).toBeVisible();
@@ -145,7 +145,7 @@ try {
     assert.ok(box && box.height >= 44, `a 44px touch target: ${JSON.stringify(box)}`);
   }
   await owner.setViewportSize({ width: 1280, height: 800 });
-  for (const id of starterIds) {
+  for (const id of defaultStarterIds) {
     await screen.getByRole("tab", { name: starters[id].label, exact: true }).click();
     await expect(screen.getByText(`“${starterContent[id].prompt}”`)).toBeVisible();
     await expect(preview.locator(".document-title")).toHaveText(starters[id].title);
@@ -155,12 +155,12 @@ try {
 
   // Each starter opens as a whole Page. A double click makes one.
   const made = {};
-  for (const id of starterIds) {
+  for (const id of defaultStarterIds) {
     await owner.goto(origin + "/pages");
     const before = (await tool(owner, "list_pages", {})).body.pages.length;
     // The screen shows only while the account has no Pages of its own, so
     // every copy after the first is made through the same create_page call.
-    if (id === starterIds[0]) {
+    if (id === defaultStarterIds[0]) {
       await screen.getByRole("button", { name: "Open a copy of this Page" }).dblclick();
       await owner.waitForURL(/\/p\//, { timeout: 30000 });
       made[id] = new URL(owner.url()).pathname.split("/")[2].slice(-36);
@@ -191,11 +191,9 @@ try {
   const weekly = await tool(owner, "read_page", { page_id: made.weekly });
   assert.match(weekly.body.blocks[0].markdown, /^\\?\[View: signups_by_week/);
   assert.match(JSON.stringify(weekly.body), /Add week 8 on Monday/);
-  const trip = await tool(owner, "read_page", { page_id: made.trip });
   assert.equal(
-    JSON.stringify(trip.body).match(/!\[/g)?.length,
-    2,
-    "the trip plan has two pictures",
+    (await tool(owner, "create_page", { starter: "trip", nonce: crypto.randomUUID() })).status,
+    400,
   );
 
   assert.equal((await tool(other, "read_page", { page_id: made.weekly })).status, 403);
@@ -270,11 +268,34 @@ try {
   // The deployment's text takes the starter's label, not the example's title.
   assert.equal(read.body.title, starters.meeting.label);
   assert.match(read.body.blocks[0].markdown, /My deployment focus/);
+  const createdTrip = await tool(owner, "create_page", {
+    starter: "trip",
+    nonce: crypto.randomUUID(),
+  });
+  assert.equal(createdTrip.status, 200, JSON.stringify(createdTrip.body));
+  await owner.goto(`${origin}/p/${createdTrip.body.page_id}`);
+  await expect(owner.getByRole("textbox", { name: "Page title" })).toHaveValue(
+    starters.trip.title,
+    {
+      timeout: 30000,
+    },
+  );
+  const trip = await tool(owner, "read_page", { page_id: createdTrip.body.page_id });
+  assert.equal(
+    JSON.stringify(trip.body).match(/!\[/g)?.length,
+    2,
+    "the trip plan has two pictures",
+  );
   // The preview shows the deployment's text, without the default prompt.
   const fresh = await signIn(browser, origin, "alice@localhost");
   await fresh.goto(origin + "/pages");
   const configured = fresh.getByRole("region", { name: "Get started" });
   await expect(configured.getByRole("tab")).toHaveCount(3);
+  await configured.getByRole("tab", { name: starters.trip.label, exact: true }).click();
+  await expect(configured.getByText(`“${starterContent.trip.prompt}”`)).toBeVisible();
+  await expect(configured.locator(".get-started-preview .document-title")).toHaveText(
+    starters.trip.title,
+  );
   await configured.getByRole("tab", { name: starters.meeting.label, exact: true }).click();
   await expect(configured.locator(".get-started-preview")).toContainText("My deployment focus");
   await expect(configured.locator(".get-started-ask")).toHaveCount(0);

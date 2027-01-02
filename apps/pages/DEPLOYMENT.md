@@ -2166,23 +2166,25 @@ the comments panel. The viewer supplies the accessible text.
 ## First-visit starter Pages
 
 An account with no Pages sees a “Get started” screen. It explains how to
-connect an agent and shows six example Pages, one per tab: Weekly review,
-Decision doc, Research log, Meeting notes, How it works and Trip plan. Each
+connect an agent and shows five example Pages by default, one per tab: Weekly
+review, Decision doc, Research log, Meeting notes and Explainer. Each
 tab shows the request an agent could be given and a read-only preview of the
 Page. “Open a copy of this Page” creates a private Page in the signed-in
 account.
 
 Weekly review includes a copy of a seven-week fictional sign-up dataset in the
 new Page’s asset storage; its chart and table both follow the Page’s named
-source. Trip plan stores two pictures the same way. The preview reads those
+source. Trip plan (`trip`) is also bundled and stores two pictures the same
+way. The preview reads those
 files from `/api/starters/assets/<name>`, which serves only the bundled files.
 
 Set the Wrangler variable `PAGES_STARTERS` to a comma-separated list to choose
-and order the tabs, for example `weekly,meeting`. The ids are `weekly`,
-`decision`, `research`, `meeting`, `explainer` and `trip`, and that is the
-default order. An empty string removes the examples, and the screen shows the
-ordinary empty state. Weekly review and Trip plan require the `PAGES_ASSETS`
-bucket binding; without it they are left out.
+and order the tabs, for example `weekly,meeting`. The bundled ids are `weekly`,
+`decision`, `research`, `meeting`, `explainer` and `trip`; the default order is
+`weekly`, `decision`, `research`, `meeting` and `explainer`. An empty string
+removes the examples, and the screen shows the ordinary empty state. Weekly
+review and the bundled Trip plan require the `PAGES_ASSETS` bucket binding;
+without it they are left out.
 
 To supply your own content for a starter, set
 `PAGES_STARTER_<ID>_MARKDOWN`, for example `PAGES_STARTER_MEETING_MARKDOWN`.

@@ -6,6 +6,7 @@ import {
   LEGACY_STARTERS,
   configuredStarterMarkdown,
   configuredStarters,
+  defaultStarterIds,
   readStarterOffers,
   starterId,
   starterIds,
@@ -21,8 +22,9 @@ test("starter configuration preserves the chosen order, filters unknown IDs, and
     "research",
     "meeting",
     "explainer",
-    "trip",
   ]);
+  assert.deepEqual(configuredStarters(undefined), defaultStarterIds);
+  assert.equal(starters.explainer.label, "Explainer");
   assert.deepEqual(configuredStarters(""), []);
   assert.deepEqual(configuredStarters(" trip,unknown,weekly,trip "), ["trip", "weekly"]);
   assert.deepEqual(configuredStarters("unknown"), []);
