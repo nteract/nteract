@@ -375,12 +375,11 @@ function visibleMatches(
 const MAYBE_MARKDOWN_DELIMITERS = /\*\*|__|~~|`|\*/;
 
 function stripMarkdownDelimiters(text: string): string {
-  return text
-    .replace(/`([^`]+)`/g, "$1")
-    .replace(/\*\*([^*]+)\*\*/g, "$1")
-    .replace(/__([^_]+)__/g, "$1")
-    .replace(/~~([^~]+)~~/g, "$1")
-    .replace(/\*([^*]+)\*/g, "$1");
+  // Single-pass alternation preserves literal formatting inside code spans (e.g. `**bold**` -> **bold**).
+  return text.replace(
+    /(?<!\\)(?:`([^`]+)`|\*\*([^*]+)\*\*|__([^_]+)__|~~([^~]+)~~|\*([^*]+)\*)/g,
+    (_, code, strong, under, strike, em) => code ?? strong ?? under ?? strike ?? em ?? "",
+  );
 }
 
 function visibleTextMatchHint(
@@ -392,16 +391,17 @@ function visibleTextMatchHint(
   const raw = typeof effective.match_text === "string" ? effective.match_text : "";
   if (!raw || !MAYBE_MARKDOWN_DELIMITERS.test(raw)) return "";
   const stripped = stripMarkdownDelimiters(raw);
-  if (!stripped || stripped === raw) return "";
+  if (!stripped || stripped === raw || stripped.length > 120) return "";
   try {
-    if (visibleMatches(doc, id, { ...effective, match_text: stripped }, reads).length !== 1)
+    const found = visibleMatches(doc, id, { ...effective, match_text: stripped }, reads);
+    if (found.length !== 1) return "";
+    const [{ segment, local }] = found;
+    if (!graphemeBoundary(segment, local) || !graphemeBoundary(segment, local + stripped.length))
       return "";
   } catch {
     return "";
   }
-  let preview = stripped.slice(0, 120);
-  if (/[\ud800-\udbff]$/.test(preview)) preview = preview.slice(0, -1);
-  return ` Plain visible text ${JSON.stringify(preview)} matches once in this node.`;
+  return ` Plain visible text ${JSON.stringify(stripped)} matches once in this node.`;
 }
 
 /**

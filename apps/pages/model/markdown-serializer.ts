@@ -792,10 +792,11 @@ const footnoteRef: InlineRenderer = (state, item) => {
 
 const inlineMath: InlineRenderer = (state, item, items, index) => {
   if (item.isText || !item.node.isLeaf) return;
+  const prev = items[index - 1];
   const next = items[index + 1];
-  state.write(
-    inlineEquationMarkdown(String(item.node.param), !!next?.isText && /^[0-9]/.test(next.text)),
-  );
+  const adjacentDigit =
+    (!!prev?.isText && /[0-9]$/.test(prev.text)) || (!!next?.isText && /^[0-9]/.test(next.text));
+  state.write(inlineEquationMarkdown(String(item.node.param), adjacentDigit));
 };
 
 const inlineIcon: InlineRenderer = (state, item) => {
