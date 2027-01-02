@@ -56,11 +56,20 @@ export const STAT_FORMATS = Object.freeze(["number", "compact", "percent", "usd"
 
 const format = Object.freeze({ values: STAT_FORMATS });
 const weight = Object.freeze({ values: Object.freeze(["normal", "bold"]) });
+const sparklineType = Object.freeze({ values: Object.freeze(["line", "bar"]) });
+const textAgg = Object.freeze({ values: Object.freeze(["first", "last"]) });
+const badgeText: ComponentAttrSpec = Object.freeze({ required: true, pattern: /\S/ });
 const channel = Object.freeze({ required: true });
 const CHANNEL_COMPONENTS: Readonly<Record<string, Readonly<Record<string, ComponentAttrSpec>>>> =
   Object.freeze({
+    Sparkline: Object.freeze({ channel, type: sparklineType, color }),
     Stat: Object.freeze({ channel, format, weight, color }),
     Text: Object.freeze({ channel, weight, color }),
+    Badge: Object.freeze({ channel, color }),
+  });
+const STATIC_COMPONENTS: Readonly<Record<string, Readonly<Record<string, ComponentAttrSpec>>>> =
+  Object.freeze({
+    Badge: Object.freeze({ text: badgeText, color }),
   });
 
 /** Each component's attributes, in the order Markdown writes them. */
@@ -71,7 +80,7 @@ export const COMPONENTS: Readonly<Record<string, Readonly<Record<string, Compone
       column: Object.freeze({ required: true }),
       by: text,
       where,
-      type: Object.freeze({ values: Object.freeze(["line", "bar"]) }),
+      type: sparklineType,
       color,
     }),
     Stat: Object.freeze({
@@ -87,10 +96,18 @@ export const COMPONENTS: Readonly<Record<string, Readonly<Record<string, Compone
     Text: Object.freeze({
       source,
       column: Object.freeze({ required: true }),
-      agg: Object.freeze({ values: Object.freeze(["first", "last"]) }),
+      agg: textAgg,
       by: text,
       where,
       weight,
+      color,
+    }),
+    Badge: Object.freeze({
+      source,
+      column: Object.freeze({ required: true }),
+      agg: textAgg,
+      by: text,
+      where,
       color,
     }),
     User: Object.freeze({
@@ -146,9 +163,11 @@ export function validComponent(raw: unknown): PageComponent | null {
 }
 
 function attributeSpecs(name: string, attrs: ComponentAttrs) {
-  return Object.hasOwn(attrs, "channel") && Object.hasOwn(CHANNEL_COMPONENTS, name)
-    ? CHANNEL_COMPONENTS[name]
-    : COMPONENTS[name];
+  if (Object.hasOwn(attrs, "channel") && Object.hasOwn(CHANNEL_COMPONENTS, name))
+    return CHANNEL_COMPONENTS[name];
+  if (Object.hasOwn(attrs, "text") && Object.hasOwn(STATIC_COMPONENTS, name))
+    return STATIC_COMPONENTS[name];
+  return COMPONENTS[name];
 }
 
 /** Whether `component` declares a `weight` attribute (`Stat` or `Text`). */
@@ -157,7 +176,7 @@ export function componentSupportsWeight(component: PageComponent): boolean {
   return !!specs && Object.hasOwn(specs, "weight");
 }
 
-/** Whether `component` declares a `color` attribute (`Stat`, `Text`, or `Sparkline`). */
+/** Whether `component` declares a `color` attribute (`Stat`, `Text`, `Sparkline`, or `Badge`). */
 export function componentSupportsColor(component: PageComponent): boolean {
   const specs = attributeSpecs(component.name, component.attrs);
   return !!specs && Object.hasOwn(specs, "color");

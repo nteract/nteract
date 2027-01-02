@@ -331,9 +331,21 @@ function measureCell(
       // A sparkline's drawn width (wordgard.css); a figure is a short number.
       hasNonTextInline = true;
       nonEmpty = true;
-      const name = parseComponentParam((child as Leaf).param)?.name;
+      const parsed = parseComponentParam((child as Leaf).param);
+      const name = parsed?.name;
+      const badgeWidth =
+        name === "Badge" && parsed?.attrs.text
+          ? Math.min(12, Math.max(3.5, parsed.attrs.text.length * 0.58 + 1.4))
+          : 5.5;
       const componentW =
-        fontSizePx * (name === "Sparkline" ? 5.2 : name && isMentionComponent(name) ? 7 : 3);
+        fontSizePx *
+        (name === "Sparkline"
+          ? 5.2
+          : name === "Badge"
+            ? badgeWidth
+            : name && isMentionComponent(name)
+              ? 7
+              : 3);
       currentLinePx += componentW;
       currentTokenPx += componentW;
       currentHardTokenPx += componentW;

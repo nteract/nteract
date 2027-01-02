@@ -431,3 +431,180 @@ test("User and Agent mention components draw neutrally without context and scope
   assert.equal(viewsRemoval.at(-1).shape.resolved, false);
   subRemoval.unsubscribe();
 });
+
+test("Sparkline channel draws numeric arrays, skips redraw on unrelated channel edits, and renders a zero baseline", async () => {
+  const hostDoc$ = new BehaviorSubject({
+    seq: 1,
+    values: {
+      [channelStateKey("runway.curve")]: JSON.stringify([200, 100, null, -50, 80]),
+      [channelStateKey("other")]: JSON.stringify("a"),
+    },
+  });
+  const seen = [];
+  const sub = componentView$({ name: "Sparkline", attrs: { channel: "runway.curve" } }, null, {
+    stateDoc$: hostDoc$,
+  }).subscribe((view) => seen.push(view));
+
+  // Unrelated channel change must NOT emit a duplicate sparkline draw.
+  hostDoc$.next({
+    seq: 2,
+    values: {
+      [channelStateKey("runway.curve")]: JSON.stringify([200, 100, null, -50, 80]),
+      [channelStateKey("other")]: JSON.stringify("b"),
+    },
+  });
+  assert.equal(seen.length, 2, "only waiting + initial drawn emission");
+  assert.equal(seen[1].state, "drawn");
+  assert.equal(seen[1].shape.kind, "sparkline");
+  assert.deepEqual(seen[1].shape.points, [200, 100, null, -50, 80]);
+  assert.match(seen[1].shape.label, /runway\.curve: 4 values, -50 to 200, latest 80/);
+
+  // Non-numeric arrays or empty arrays become unavailable.
+  hostDoc$.next({
+    seq: 3,
+    values: { [channelStateKey("runway.curve")]: JSON.stringify(["a", "b"]) },
+  });
+  assert.equal(seen.at(-1).state, "unavailable");
+  sub.unsubscribe();
+
+  // Verify drawComponent renders a dashed zero baseline only when a line series crosses zero.
+  const prevDoc = globalThis.document;
+  const { JSDOM } = await import("jsdom");
+  const { window } = new JSDOM("<!doctype html><body></body>");
+  globalThis.document = window.document;
+  try {
+    const dom = window.document.createElement("span");
+    const comp = { name: "Sparkline", attrs: { channel: "runway.curve" } };
+    drawComponent(dom, comp, {
+      state: "drawn",
+      shape: { kind: "sparkline", type: "line", points: [200, -50, 80], label: "crosses" },
+    });
+    const zeroLine = dom.querySelector("svg line");
+    assert.ok(zeroLine, "series crossing zero renders a dashed baseline");
+    assert.equal(zeroLine.getAttribute("stroke-dasharray"), "2 2");
+
+    drawComponent(dom, comp, {
+      state: "drawn",
+      shape: { kind: "sparkline", type: "line", points: [10, 20, 30], label: "positive" },
+    });
+    assert.equal(dom.querySelector("svg line"), null, "all-positive series omits zero baseline");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("drawComponent applies shadcn Badge classes, authored color precedence, and resets cleanly on unavailable", async () => {
+  const prevDoc = globalThis.document;
+  const { JSDOM } = await import("jsdom");
+  const { window } = new JSDOM("<!doctype html><body></body>");
+  globalThis.document = window.document;
+  try {
+    const dom = window.document.createElement("span");
+    const channelBadge = { name: "Badge", attrs: { channel: "runway.status" } };
+    drawComponent(dom, channelBadge, {
+      state: "drawn",
+      shape: {
+        kind: "badge",
+        text: "Runs out in mo 11",
+        label: "Runs out in mo 11",
+        color: "destructive",
+      },
+    });
+    assert.equal(dom.dataset.slot, "badge");
+    assert.equal(dom.dataset.tone, "destructive");
+    assert.equal(dom.title, "Runs out in mo 11");
+    assert.equal(dom.textContent, "Runs out in mo 11");
+    assert.match(dom.className, /\brounded-full\b/);
+
+    // Explicit authored color attr takes precedence over channel color.
+    const pinnedBadge = { name: "Badge", attrs: { channel: "runway.status", color: "info" } };
+    drawComponent(dom, pinnedBadge, {
+      state: "drawn",
+      shape: {
+        kind: "badge",
+        text: "Runs out in mo 11",
+        label: "Runs out in mo 11",
+        color: "destructive",
+      },
+    });
+    assert.equal(dom.dataset.tone, "info");
+
+    // Transitioning to unavailable clears badge slot/tone/classes and draws a dash.
+    drawComponent(dom, channelBadge, { state: "unavailable", message: "No badge text." });
+    assert.equal(dom.dataset.slot, undefined);
+    assert.equal(dom.dataset.tone, undefined);
+    assert.equal(dom.className, "pages-component-figure");
+    assert.equal(dom.textContent, "–");
+  } finally {
+    globalThis.document = prevDoc;
+  }
+});
+
+test("Badge draws static text, string/object channels, and source columns cleanly", () => {
+  // Static badge draws immediately without a source or state stream.
+  const staticSeen = [];
+  componentView$({ name: "Badge", attrs: { text: "Beta", color: "info" } }, null).subscribe((v) =>
+    staticSeen.push(v),
+  );
+  assert.deepEqual(staticSeen, [
+    { state: "drawn", shape: { kind: "badge", text: "Beta", label: "Beta" } },
+  ]);
+
+  // Channel badge handles both plain strings and `{ text, color }` objects, deduplicating unrelated writes.
+  const hostDoc$ = new BehaviorSubject({
+    seq: 1,
+    values: {
+      [channelStateKey("runway.status")]: JSON.stringify({
+        text: "Runs out in mo 7",
+        color: "destructive",
+      }),
+    },
+  });
+  const chSeen = [];
+  const sub = componentView$({ name: "Badge", attrs: { channel: "runway.status" } }, null, {
+    stateDoc$: hostDoc$,
+  }).subscribe((v) => chSeen.push(v));
+  assert.deepEqual(chSeen.at(-1), {
+    state: "drawn",
+    shape: {
+      kind: "badge",
+      text: "Runs out in mo 7",
+      label: "Runs out in mo 7",
+      color: "destructive",
+    },
+  });
+
+  // Unrelated channel write does not emit again.
+  hostDoc$.next({
+    seq: 2,
+    values: {
+      [channelStateKey("runway.status")]: JSON.stringify({
+        text: "Runs out in mo 7",
+        color: "destructive",
+      }),
+      [channelStateKey("other")]: "1",
+    },
+  });
+  assert.equal(chSeen.length, 2);
+
+  // Plain string update clears dynamic color.
+  hostDoc$.next({
+    seq: 3,
+    values: { [channelStateKey("runway.status")]: JSON.stringify("Healthy") },
+  });
+  assert.deepEqual(chSeen.at(-1), {
+    state: "drawn",
+    shape: { kind: "badge", text: "Healthy", label: "Healthy" },
+  });
+
+  // Source-backed badge reads the string column like Text.
+  const shape = componentShape(
+    { name: "Badge", attrs: { source: "runs", column: "model", agg: "last" } },
+    {
+      numRows: 2,
+      columns: [{ name: "model", type: "string", values: ["Alpha", "Sol"] }],
+    },
+  );
+  assert.deepEqual(shape, { kind: "badge", text: "Sol", label: "Sol" });
+  sub.unsubscribe();
+});

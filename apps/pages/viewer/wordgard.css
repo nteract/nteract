@@ -2071,6 +2071,24 @@ wg-content sup[data-footnote-id]::after {
   height: 1em;
   vertical-align: -0.12em;
 }
+.pages-component-figure[data-slot="badge"] {
+  display: inline-block;
+  text-align: center;
+  vertical-align: -0.14em;
+  max-width: min(100%, 24em);
+  padding: 0.08em 0.6em;
+  font-family: var(--output-ui-font, system-ui, sans-serif);
+  font-size: 0.78em;
+  line-height: 1.35;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.pages-component-figure[data-component="Badge"][data-state="waiting"] {
+  width: 3.5em;
+  height: 1.15em;
+  border-radius: 9999px;
+  vertical-align: -0.15em;
+}
 .pages-component-figure:is([data-component="Stat"], [data-component="Text"])[data-state="waiting"] {
   width: 2.5em;
   height: 0.8em;

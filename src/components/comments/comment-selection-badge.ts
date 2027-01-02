@@ -4,7 +4,7 @@ import { cn } from "@/lib/utils";
 /**
  * Class string for the "comment on selection" affordance, taken straight from the
  * shared badge primitive (`components/ui/badge.tsx`) so the affordance reads as the
- * same badge used everywhere else: `rounded-md`, `text-xs`, `font-medium`, on the
+ * same badge used everywhere else: `rounded-full`, `text-xs`, `font-medium`, on the
  * primary fill. The fixed outer affordance button owns the focus-visible ring so
  * that ring remains usable while this inner visual morphs.
  *

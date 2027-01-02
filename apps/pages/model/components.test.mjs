@@ -32,11 +32,29 @@ test("components round-trip through Markdown and stored spans, in prose and tabl
     '| Sol | <Sparkline source="runs" column="pass" where="model=Sol" type="bar" color="success" /> |',
     '| <Text source="runs" column="model" agg="first" by="day" weight="bold" /> | <Stat channel="demo.mean" weight="bold" /> |',
     '| Live | <Stat channel="release.count" format="compact" color="success" /> |',
+    '| Curve | <Sparkline channel="runway.curve" type="line" color="info" /> |',
+    '| Status | <Badge text="Beta" color="info" /> <Badge channel="runway.status" /> <Badge source="runs" column="model" color="accent" /> |',
   ].join("\n");
   assert.equal(roundTrip(source), source);
   assert.equal(
     roundTrip("<Sparkline column='pass'  source='runs'/>"),
     '<Sparkline source="runs" column="pass" />',
+  );
+  assert.equal(
+    roundTrip("<Sparkline color='success' type='bar' channel='demo.series' />"),
+    '<Sparkline channel="demo.series" type="bar" color="success" />',
+  );
+  assert.equal(
+    roundTrip("<Badge color='warning' text='Watch burn' />"),
+    '<Badge text="Watch burn" color="warning" />',
+  );
+  assert.equal(
+    roundTrip('<span data-text-color="green"><Badge text="Shipped" /></span>'),
+    '<Badge text="Shipped" color="success" />',
+  );
+  assert.equal(
+    roundTrip('<span data-text-color="red"><Sparkline channel="demo.series" /></span>'),
+    '<Sparkline channel="demo.series" color="destructive" />',
   );
 });
 
@@ -76,7 +94,17 @@ test("authored components take only declared attributes and values", () => {
     '<Stat channel="count" by="x" />',
     '<Stat channel="bad..name" />',
     '<Stat channel="constructor" />',
-    '<Sparkline channel="count" />',
+    '<Sparkline channel="count" column="pass" />',
+    '<Sparkline channel="count" source="runs" />',
+    '<Sparkline channel="bad..name" />',
+    "<Badge />",
+    '<Badge text="" />',
+    '<Badge text="   " />',
+    '<Badge channel="demo.status" text="Healthy" />',
+    '<Badge channel="demo.status" weight="bold" />',
+    '<Badge text="Beta" format="number" />',
+    '<Badge source="runs" />',
+    '<Badge source="runs" column="status" agg="sum" />',
     '<Sparkline source="runs" />',
     '<Sparkline source="Runs!" column="pass" />',
     '<Sparkline source="runs" column="pass" onclick="x" />',

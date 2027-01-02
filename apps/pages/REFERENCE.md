@@ -202,11 +202,11 @@ lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
 `replace_nodes`. The editor resets a typed start to 1 too
 (`wordgardListStarts`), with no warning.
 
-Inline components (`<Stat />`, `<Text />`, `<Sparkline />`, `<User />`,
-`<Agent />`) are stored as flat embeds rather than marked text runs. In Page
-Markdown, `**bold**` around `Stat`/`Text` desugars to `weight="bold"` and
-`<span data-text-color="…">` around `Stat`/`Text`/`Sparkline` desugars to
-semantic `color` (`green` → `success`, `orange` → `warning`, `red` →
+Inline components (`<Stat />`, `<Text />`, `<Sparkline />`, `<Badge />`,
+`<User />`, `<Agent />`) are stored as flat embeds rather than marked text runs.
+In Page Markdown, `**bold**` around `Stat`/`Text` desugars to `weight="bold"`
+and `<span data-text-color="…">` around `Stat`/`Text`/`Sparkline`/`Badge`
+desugars to semantic `color` (`green` → `success`, `orange` → `warning`, `red` →
 `destructive`, `blue` → `info`, `purple` → `accent`, `gray` or `gray` with
 `data-variant="light"` → `muted`) with no warning. An explicit `weight` or
 `color` attribute on the component wins silently with no warning. Other

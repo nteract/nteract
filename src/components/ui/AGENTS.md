@@ -75,12 +75,13 @@ Use `pnpm` as the package manager for shadcn operations.
 
 ## Design law (ratified 2026-07-07)
 
-1. Radius: controls and menus use `rounded-md`; dialogs use `rounded-lg`; full circles are only for dots, avatars, and thumbs. Banners are not pills, and `rounded-xl`/`rounded-2xl` do not belong in shared UI.
+1. Radius: controls and menus use `rounded-md`; dialogs use `rounded-lg`; `rounded-full` is for dots, avatars, thumbs, and status `Badge` (`@/components/ui/badge`, shadcn Base UI pill style). Banners and choice buttons are not pills, and `rounded-xl`/`rounded-2xl` do not belong in shared UI.
 2. Focus: use `focus-visible:ring-1 ring-ring` with no offset everywhere.
-3. Chroma carries meaning: component chroma comes from `--ct-*`, `--k-*`, `--live`, `--live-ink`, `--destructive`, `--danger-action`, `--sev-*`, and uv identity. Filled destructive buttons use `--danger-action` (`bg-danger-action`) so dark-mode contrast clears WCAG AA. Floating surfaces use `--popover` with `--shadow-popover`/`--shadow-modal`/`--shadow-sheet` (which carry dark-mode hairline rims) and `--shadow-sm` for subtle card lift. Raw Tailwind palette color classes in component code are lint failures.
+3. Chroma carries meaning: component chroma comes from `--ct-*`, `--k-*`, `--live`, `--live-ink`, `--destructive`, `--danger-action`, `--sev-*`, and uv identity. Semantic tinted `Badge` tones (`data-slot="badge"` + `data-tone="muted|success|warning|destructive|info|accent"`, styled once in `src/styles/notebook-tokens.css`) use a borderless soft fill (14% light / 20% dark tint, matching shadcn Base UI badges). Filled destructive buttons use `--danger-action` (`bg-danger-action`) so dark-mode contrast clears WCAG AA. Floating surfaces use `--popover` with `--shadow-popover`/`--shadow-modal`/`--shadow-sheet` (which carry dark-mode hairline rims) and `--shadow-sm` for subtle card lift. Raw Tailwind palette color classes in component code are lint failures.
 4. Left rules mark code lines, never notices. The traceback failing-line rule is the sanctioned left-border pattern; banner/card left accents are not.
 5. Banners: use `@/components/ui/notice` (`variant="strip"` for full-bleed monochrome chrome bars or `variant="card"` for neutral cards with `--shadow-sm`, severity carried in the tinted `--sev-*` icon badge), or for custom notebook inline notices use a 1px full border tinted from a meaning token, a background tint of 8% or less, small radius, and severity in the icon. Do not use full-color panels.
 6. Loading: use skeleton shimmer where content will appear; use a spinner only where a skeleton has no room.
+7. Shipped control primitives over hand-styled buttons: never hand-style raw `<button>` pill or bubble selector rows. Use `FigureControls` from `@/components/ui/figure` (underline choice bar by default) for named figure or scenario switches, `Tabs` from `@/components/ui/tabs` for tabbed panels, `ToggleGroup` from `@/components/ui/toggle-group` for compact segmented toggles, `Select` from `@/components/ui/select` for dropdowns, and `Badge` (`badgeVariants`) from `@/components/ui/badge` for status tags.
 
 Sanctioned exceptions:
 

@@ -1132,7 +1132,7 @@ export function annotatedMarkdown(
         const component = !item.isText && item.node.isLeaf && parseComponentParam(item.node.param);
         if (
           !component ||
-          !["Stat", "Text", "Sparkline"].includes(component.name) ||
+          !["Stat", "Text", "Sparkline", "Badge"].includes(component.name) ||
           componentProblem(component)
         )
           return inlineComponent(s, item, ...rest);
