@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import os
 import shutil
+import signal
 from pathlib import Path
 from typing import Any
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -141,6 +145,9 @@ def test_pyodide_repl_backend_argument_validation() -> None:
         PyodideRepl({}, backend="workerd", extensions=[ext])
 
 
+_REQUIRE_WORKERD = os.environ.get("PYODIDE_REQUIRE_WORKERD") == "1"
+
+
 def _has_workerd_pyodide() -> bool:
     try:
         find_workerd_bin()
@@ -172,7 +179,7 @@ def _has_node_pyodide_runtime() -> bool:
 
 
 @pytest.mark.skipif(
-    not _has_workerd_pyodide(),
+    not _REQUIRE_WORKERD and not _has_workerd_pyodide(),
     reason="requires native workerd binary and built packages/pyodide-runtime/dist/session.js",
 )
 def test_pyodide_repl_workerd_backend_ipython_arrow_matplotlib_and_network_isolation(
@@ -186,9 +193,16 @@ def test_pyodide_repl_workerd_backend_ipython_arrow_matplotlib_and_network_isola
     bindings = bind_local_files({"sales": pq_path}, revision="9")
 
     with PyodideRepl(bindings, page_id="p_workerd", backend="workerd", timeout_s=20.0) as repl:
-        # 1. Real IPython: top-level await + pandas + Arrow IPC + mounted Parquet
+        # 1. Real IPython: top-level await + pandas + Arrow IPC + mounted Parquet + clean namespace
         r1 = repl.execute(
             "import asyncio, pandas as pd\n"
+            "assert '_pages_py_ver' not in globals(), 'bootstrap leaked internal temp'\n"
+            "assert Out == {}, f'bootstrap polluted Out: {Out!r}'\n"
+            "assert len(In) == 2, f'unexpected initial In: {In!r}'\n"
+            "assert _i == '' and _ii == '' and _iii == '', (_i, _ii, _iii)\n"
+            "assert [k for k in globals() if k.startswith('_i') and k[2:].isdigit()] == ['_i1']\n"
+            "assert ('b64' + 'decode') not in _i1\n"
+            "assert ('_pages_harness_' + 'bootstrap') not in _i1\n"
             "await asyncio.sleep(0)\n"
             "df = pd.read_parquet('./data/sales.parquet')\n"
             "print('loaded', list_sources())\n"
@@ -198,6 +212,7 @@ def test_pyodide_repl_workerd_backend_ipython_arrow_matplotlib_and_network_isola
         assert r1["runtime"]["backend"] == "workerd"
         assert r1["runtime"]["isolated"] is True
         assert r1["runtime"]["engine"] == "ipython"
+        assert r1["runtime"]["python_version"].startswith("3.")
         assert r1["execution_count"] == 1
         assert r1["source_revisions"] == {"sales": "9"}
         exec_results = [o for o in r1["outputs"] if o["output_type"] == "execute_result"]
@@ -229,7 +244,7 @@ def test_pyodide_repl_workerd_backend_ipython_arrow_matplotlib_and_network_isola
 
 
 @pytest.mark.skipif(
-    not _has_node_pyodide_runtime(),
+    not _REQUIRE_WORKERD and not _has_node_pyodide_runtime(),
     reason="requires node and built packages/pyodide-runtime assets",
 )
 def test_pyodide_repl_node_backend_uses_shared_ipython_session_with_host_rpc() -> None:
@@ -337,3 +352,79 @@ def test_original_execution_envelope_and_source_names(monkeypatch, tmp_path):
     ext = MontyExtension(name="collision", functions={"source_schema": lambda: 1}, doc="")
     with pytest.raises(ValueError, match="source_schema"):
         PyodideRepl({}, extensions=[ext])
+
+
+def test_workerd_spawn_sanitizes_env_kills_process_group_and_bounds_response(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import pages_harness.pyodide_repl as pr
+
+    runtime_dir = tmp_path / "pyodide-runtime"
+    (runtime_dir / "dist").mkdir(parents=True)
+    (runtime_dir / ".scratch" / "packages").mkdir(parents=True)
+    (runtime_dir / "dist" / "session.js").write_text("export default {};\n", encoding="utf-8")
+    (runtime_dir / "dist" / "pyodide.asm.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    (runtime_dir / "dist" / "sentinel.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+    (runtime_dir / "runtime-lock.json").write_text(json.dumps({"pyodide": "0.29.4"}), "utf-8")
+    fake_bin = tmp_path / "workerd"
+    fake_bin.write_text("#!/bin/sh\n", encoding="utf-8")
+
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-secret-must-not-leak")
+    monkeypatch.setenv("PAGES_TOKEN", "tok-secret-must-not-leak")
+
+    popen_calls: list[dict[str, Any]] = []
+    fake_proc = MagicMock()
+    fake_proc.pid = 42424
+    fake_proc.poll.return_value = None
+    fake_proc.stderr = iter(())
+
+    def fake_popen(_argv: list[str], **kwargs: Any) -> MagicMock:
+        popen_calls.append(dict(kwargs))
+        return fake_proc
+
+    def fake_open(req: Any, timeout: float = 10.0) -> MagicMock:
+        resp = MagicMock()
+        resp.status = 200
+        resp.__enter__.return_value = resp
+        resp.__exit__.return_value = None
+        url = req if isinstance(req, str) else req.full_url
+        if url.endswith("/ready"):
+            payload = json.dumps({"instanceId": "inst-1", "linearMemory": 1024, "included": []})
+        else:
+            payload = json.dumps(
+                {
+                    "execution_id": "setup_bootstrap",
+                    "cell_id": "setup_bootstrap",
+                    "execution_count": 1,
+                    "success": True,
+                    "outputs": [{"output_type": "stream", "name": "stdout", "text": "3.13.2\n"}],
+                }
+            )
+        resp.read.return_value = payload.encode("utf-8")
+        return resp
+
+    killpg = MagicMock()
+    monkeypatch.setattr(pr.subprocess, "Popen", fake_popen)
+    monkeypatch.setattr(pr._LOOPBACK_OPENER, "open", fake_open)
+    if os.name != "nt":
+        monkeypatch.setattr(pr.os, "killpg", killpg)
+
+    repl = PyodideRepl({}, backend="workerd", workerd_bin=fake_bin, pyodide_runtime_dir=runtime_dir)
+    repl._start_workerd(fake_bin, runtime_dir)
+    assert repl._python_version == "3.13.2"
+    assert len(popen_calls) == 1
+    passed_env = popen_calls[0]["env"]
+    assert "OPENAI_API_KEY" not in passed_env
+    assert "PAGES_TOKEN" not in passed_env
+    if os.name != "nt":
+        assert popen_calls[0]["start_new_session"] is True
+
+    # Host-side response size cap rejects oversized guest payloads before JSON decode.
+    monkeypatch.setattr(pr, "_MAX_WORKERD_RESPONSE_BYTES", 32)
+    with pytest.raises(RuntimeError, match="Python output limit exceeded"):
+        repl._workerd_post_execute("1", execution_id="e1", cell_id="c1", timeout_s=5.0)
+
+    repl.close()
+    if os.name != "nt":
+        killpg.assert_called_once_with(42424, signal.SIGTERM)

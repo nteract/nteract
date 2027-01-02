@@ -54,6 +54,7 @@ jobs:
       wasm_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.wasm == 'true' }}
       python_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.python == 'true' }}
       python_lint_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.python_lint == 'true' }}
+      pyodide_workerd_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.pyodide_workerd == 'true' }}
       pages_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.pages == 'true' }}
       node_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.node == 'true' }}
       windows_changed: ${{ github.event_name == 'workflow_dispatch' || github.event_name == 'schedule' || steps.filter.outputs.windows == 'true' }}
@@ -188,6 +189,20 @@ jobs:
               - "python/**"
               - "scripts/**/*.py"
               - "pyproject.toml"
+            # Native workerd alignment between @nteract/pyodide-runtime and
+            # python/pages-harness (IPython, Arrow IPC, Matplotlib, network denial).
+            pyodide_workerd:
+              - ".github/workflows/build.yml"
+              - "packages/pyodide-runtime/**"
+              - "python/pages-harness/**"
+              - "python/nteract-kernel-launcher/**"
+              - "apps/preview-python/**"
+              - "apps/pages/package.json"
+              - "package.json"
+              - "pnpm-lock.yaml"
+              - "pnpm-workspace.yaml"
+              - "pyproject.toml"
+              - "uv.lock"
             # What `apps/pages` typechecks and builds: its own tree, the
             # workspace packages it resolves through `tsconfig.json`
             # `paths`, and the lockfile and workspace manifest that decide
@@ -2284,6 +2299,86 @@ jobs:
         working-directory: python/nteract
         run: uv run --no-sync pytest -v
 
+  pyodide-workerd:
+    # Advisory native workerd lane for @nteract/pyodide-runtime + pages-harness
+    # PyodideRepl alignment (IPython, Arrow IPC, Matplotlib, network denial).
+    name: Pyodide workerd Alignment
+    needs: [changes]
+    if: |
+      github.event_name != 'merge_group' && (
+        needs.changes.outputs.pyodide_workerd_changed == 'true' ||
+        (needs.changes.outputs.source_changed == 'true' && (
+          needs.changes.outputs.pr_like != 'true' ||
+          needs.changes.outputs.ci_changed == 'true' ||
+          contains(github.event.pull_request.labels.*.name, 'ci:full') ||
+          contains(github.event.pull_request.labels.*.name, 'ci:python') ||
+          contains(github.event.pull_request.labels.*.name, 'ci:pyodide-workerd')
+        ))
+      )
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          lfs: false
+
+      - uses: pnpm/action-setup@v6
+        with:
+          dest: ${{ runner.temp }}/setup-pnpm
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+          cache: pnpm
+
+      # Includes root devDependencies (typescript, @types/node) for typecheck and
+      # workerd, pinned in apps/pages/package.json and hashed in pnpm-lock.yaml.
+      - name: Install @nteract/pyodide-runtime and pinned workerd
+        run: pnpm install --frozen-lockfile --filter . --filter @nteract/pyodide-runtime... --filter @nteract/pages...
+
+      - name: Cache pinned Pyodide wheels
+        uses: actions/cache@v5
+        with:
+          path: packages/pyodide-runtime/.scratch/packages
+          key: pyodide-wheels-v1-${{ hashFiles('packages/pyodide-runtime/runtime-lock.json', 'packages/pyodide-runtime/scripts/packages.mjs', 'pnpm-lock.yaml') }}
+          restore-keys: |
+            pyodide-wheels-v1-
+
+      - name: Build and typecheck @nteract/pyodide-runtime
+        run: |
+          pnpm --filter @nteract/pyodide-runtime build
+          pnpm --filter @nteract/pyodide-runtime typecheck
+
+      - name: Resolve pinned workerd binary
+        run: |
+          set -euo pipefail
+          workerd_bin="$(node --input-type=module -e "import { createRequire } from 'node:module'; import { resolve } from 'node:path'; console.log(createRequire(resolve('apps/pages/package.json'))('workerd').default)")"
+          test -x "$workerd_bin"
+          "$workerd_bin" --version
+          echo "WORKERD_BIN=$workerd_bin" >> "$GITHUB_ENV"
+
+      - name: Test @nteract/pyodide-runtime on native workerd
+        env:
+          PYODIDE_REQUIRE_WORKERD: "1"
+        run: node --test packages/pyodide-runtime/test/workerd.test.mjs
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.1.0
+
+      - name: Set up Python
+        run: uv python install 3.12
+
+      - name: Sync pages-harness environment
+        run: |
+          uv sync --no-default-groups \
+            --package pages-harness \
+            --group dev
+
+      - name: Test pages-harness Pyodide alignment on native workerd
+        env:
+          PYODIDE_REQUIRE_WORKERD: "1"
+        run: uv run --no-sync pytest python/pages-harness/tests/test_pyodide_alignment.py -v --tb=short
+
   long-tail-ci-health:
     name: Long-tail CI Health Summary
     needs:
@@ -2307,6 +2402,7 @@ jobs:
       - e2e
       - runtimed-py-integration
       - python-unit-tests
+      - pyodide-workerd
     if: always() && github.event_name != 'merge_group' && needs.changes.outputs.source_changed == 'true'
     runs-on: ubuntu-24.04
     steps:
@@ -2345,6 +2441,7 @@ jobs:
           track_result "${{ needs.linux-rust-tests.result }}"
           track_result "${{ needs.linux-runtimed-node.result }}"
           track_result "${{ needs.python-unit-tests.result }}"
+          track_result "${{ needs.pyodide-workerd.result }}"
           track_result "${{ needs.wasm-deno.result }}"
           track_result "${{ needs.windows-clippy.result }}"
           track_result "${{ needs.windows-notebook-tests.result }}"
@@ -2394,6 +2491,7 @@ jobs:
             echo "| Linux Rust Tests | ${{ needs.linux-rust-tests.result }} | GitHub-hosted | Rust workspace test shard | Rust behavior / test flake |"
             echo "| Linux runtimed-node | ${{ needs.linux-runtimed-node.result }} | GitHub-hosted | N-API package build and package smoke | Node native package / Arrow IPC integration |"
             echo "| Python Unit Tests | ${{ needs.python-unit-tests.result }} | GitHub-hosted | Python package unit tests without live daemon | Python package behavior |"
+            echo "| Pyodide workerd Alignment | ${{ needs.pyodide-workerd.result }} | GitHub-hosted | native workerd IPython, Arrow, Matplotlib, and network-denial alignment | workerd / Pyodide / pages-harness runtime drift |"
             echo "| WASM + Deno Tests | ${{ needs.wasm-deno.result }} | GitHub-hosted | runtimed-wasm, sift-wasm, renderer-plugin coherence | WASM binding / renderer artifact drift |"
             echo "| Windows notebook tests | ${{ needs.windows-notebook-tests.result }} | GitHub-hosted windows-latest | Native notebook unit and integration tests | Windows test executable loading and behavior |"
             echo "| Windows (clippy) | ${{ needs.windows-clippy.result }} | GitHub-hosted | Windows cross-target clippy | Windows compile/lint drift |"

@@ -1,4 +1,4 @@
-"""Thread-safe local stdio MCP client for isolated `ephemeral_celld` Pages servers.
+"""Thread-safe local stdio MCP client for isolated `ephemeral_workerd` Pages servers.
 
 Pairs the bundled Node stdio OAuth bridge (`_local_mcp_bridge.mjs`) with a blocking
 `anyio` portal around an `mcp` stdio client. `anyio` and `mcp` are imported lazily inside
@@ -137,7 +137,7 @@ def _parse_call_tool_result(res: Any) -> tuple[Any, bool, list[dict[str, Any]]]:
 
 
 class PagesMCP:
-    """Thread-safe stdio MCP client wrapper for local Pages `ephemeral_celld` instances."""
+    """Thread-safe stdio MCP client wrapper for local Pages `ephemeral_workerd` instances."""
 
     def __init__(
         self,

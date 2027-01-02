@@ -1,6 +1,6 @@
 """Per-dist auto-synced `/llms/check-view.mjs` static checker for nteract Pages views.
 
-Fetches `/llms/check-view.mjs` from the active Pages server (`ephemeral_celld` or remote
+Fetches `/llms/check-view.mjs` from the active Pages server (`ephemeral_workerd` or remote
 origin), caches it under `Path(tempfile.gettempdir()) / "pages-harness"` keyed by
 `(src_origin, PAGES_DIST_DIR, build-receipt.json hash)` via atomic temp-file swaps, and
 runs `node check-view-<key>.mjs --json` against candidate module/anywidget code and data.

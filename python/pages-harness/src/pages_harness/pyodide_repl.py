@@ -30,6 +30,7 @@ import os
 import re
 import select
 import shutil
+import signal
 import socket
 import subprocess
 import tempfile
@@ -43,7 +44,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Literal
 
-from pages_harness.ephemeral_workerd import find_workerd_bin
+from pages_harness.ephemeral_workerd import _workerd_env, find_workerd_bin
 from pages_harness.monty_repl import MontyExtension, SourceBinding
 
 _WORKER_SCRIPT = Path(__file__).with_name("_pyodide_worker.mjs")
@@ -55,6 +56,9 @@ _MIME_RE = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)
 _TRACEBACK_MIME = "application/vnd.nteract.traceback+json"
 _WIDGET_VIEW_MIME = "application/vnd.jupyter.widget-view+json"
 _WORKERD_MOUNT_CHUNK_BYTES = 1024 * 1024
+# Mirrors @nteract/pyodide-runtime's 129 MiB host-side response cap.
+_MAX_WORKERD_RESPONSE_BYTES = 129 * 1024 * 1024
+_LOOPBACK_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 
 BackendKind = Literal["auto", "workerd", "node"]
 
@@ -117,10 +121,11 @@ def find_pyodide_runtime_dir(
     if env_dir:
         candidates.append(Path(env_dir).expanduser())
     # In-repo path: python/pages-harness/src/pages_harness/pyodide_repl.py -> repo root
-    repo_root = Path(__file__).resolve().parents[4]
+    here = Path(__file__).resolve()
+    if len(here.parents) >= 5:
+        candidates.append(here.parents[4] / "packages" / "pyodide-runtime")
     candidates.extend(
         [
-            repo_root / "packages" / "pyodide-runtime",
             Path.cwd() / "packages" / "pyodide-runtime",
             Path.cwd().parent / "nteract" / "packages" / "pyodide-runtime",
             Path.home() / "projects" / "nteract" / "packages" / "pyodide-runtime",
@@ -518,14 +523,31 @@ def _pages_harness_bootstrap():
     ip.user_ns["display"] = ipython_display
     ip.user_ns["In"][:] = [""]
     ip.user_ns["Out"].clear()
+    hm = getattr(ip, "history_manager", None)
+    if hm is not None:
+        hm.input_hist_parsed[:] = [""]
+        hm.input_hist_raw[:] = [""]
+        hm.output_hist.clear()
+        hm.db_input_cache.clear()
+        hm._i00 = ""
+        hm._i = ""
+        hm._ii = ""
+        hm._iii = ""
+    for _k in [
+        k
+        for k in list(ip.user_ns)
+        if k.startswith("_") and (k[1:].isdigit() or (k.startswith("_i") and k[2:].isdigit()))
+    ]:
+        ip.user_ns.pop(_k, None)
+    for _k in ("_", "__", "___", "_i", "_ii", "_iii"):
+        if _k in ip.user_ns:
+            ip.user_ns[_k] = ""
     ip.execution_count = 0
+    import sys as _pages_sys
+    print(_pages_sys.version.split()[0])
 
 _pages_harness_bootstrap()
 del _pages_harness_bootstrap
-import sys as _pages_sys
-_pages_py_ver = _pages_sys.version.split()[0]
-del _pages_sys
-_pages_py_ver
 """
 
 
@@ -758,16 +780,40 @@ class PyodideRepl:
         proc = self._proc
         self._proc = None
         if proc is not None:
+            pgid = (
+                proc.pid
+                if self.active_backend == "workerd"
+                and os.name != "nt"
+                and isinstance(proc.pid, int)
+                and proc.pid > 1
+                else None
+            )
             try:
                 if self.active_backend == "node" and proc.stdin and not proc.stdin.closed:
                     with contextlib.suppress(OSError):
                         proc.stdin.write(json.dumps({"op": "quit"}) + "\n")
                         proc.stdin.flush()
-                proc.terminate()
+                if pgid is not None:
+                    try:
+                        os.killpg(pgid, signal.SIGTERM)
+                    except ProcessLookupError:
+                        pass
+                    except OSError:
+                        proc.terminate()
+                else:
+                    proc.terminate()
                 proc.wait(timeout=2.0)
             except Exception:
                 with contextlib.suppress(Exception):
-                    proc.kill()
+                    if pgid is not None:
+                        try:
+                            os.killpg(pgid, signal.SIGKILL)
+                        except ProcessLookupError:
+                            pass
+                        except OSError:
+                            proc.kill()
+                    else:
+                        proc.kill()
                     proc.wait(timeout=2.0)
         self._close_rpc_pipes()
         if self._workerd_dir is not None:
@@ -799,10 +845,13 @@ class PyodideRepl:
             headers={"content-type": "application/json"},
             method="POST",
         )
-        with urllib.request.urlopen(req, timeout=timeout_s) as resp:
+        with _LOOPBACK_OPENER.open(req, timeout=timeout_s) as resp:
             if resp.status != 200:
                 raise RuntimeError(f"workerd /execute returned HTTP {resp.status}")
-            return json.loads(resp.read().decode("utf-8"))
+            raw = resp.read(_MAX_WORKERD_RESPONSE_BYTES + 1)
+            if len(raw) > _MAX_WORKERD_RESPONSE_BYTES:
+                raise RuntimeError("Python output limit exceeded")
+            return json.loads(raw.decode("utf-8"))
 
     def _start_workerd(self, workerd_bin: Path, runtime_dir: Path) -> None:
         dist_dir = runtime_dir / "dist"
@@ -854,6 +903,8 @@ const pyodideWorker :Workerd.Worker = (
             stdout=subprocess.DEVNULL,
             stderr=subprocess.PIPE,
             text=True,
+            env=_workerd_env(),
+            start_new_session=(os.name != "nt"),
         )
         self._proc = proc
         self._workerd_dir = tmp_dir
@@ -877,8 +928,9 @@ const pyodideWorker :Workerd.Worker = (
                 )
             try:
                 remaining = max(1.0, deadline - time.monotonic())
-                with urllib.request.urlopen(
-                    f"http://127.0.0.1:{port}/ready", timeout=min(30.0, remaining)
+                with _LOOPBACK_OPENER.open(
+                    f"http://127.0.0.1:{port}/ready",
+                    timeout=min(self.startup_timeout_s, remaining),
                 ) as resp:
                     if resp.status == 200:
                         ready_payload = json.loads(resp.read().decode("utf-8"))
@@ -951,10 +1003,11 @@ const pyodideWorker :Workerd.Worker = (
             self._kill_worker()
             raise RuntimeError(f"workerd Pyodide bootstrap failed: {setup_res}")
         for out in setup_res.get("outputs") or []:
-            if out.get("output_type") == "execute_result":
-                plain = (out.get("data") or {}).get("text/plain")
-                if isinstance(plain, str):
-                    self._python_version = plain.strip("'\"")
+            if out.get("output_type") == "stream" and out.get("name") == "stdout":
+                ver = str(out.get("text") or "").strip().splitlines()
+                if ver:
+                    self._python_version = ver[-1].strip()
+                    break
 
     def _start_node(self, runtime_dir: Path | None) -> None:
         self._stderr_lines = []

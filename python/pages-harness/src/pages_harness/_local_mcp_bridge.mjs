@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Local-only MCP adapter for an isolated nteract Pages celld instance.
+// Local-only MCP adapter for an isolated nteract Pages workerd instance.
 // Signs into the local development OIDC issuer as dev@localhost; tokens stay in memory.
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';

@@ -4,6 +4,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { mkdtemp, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { createRequire } from "node:module";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
@@ -11,13 +12,36 @@ import { fileURLToPath } from "node:url";
 import { validateExecutionResult } from "../src/execution-result.ts";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
+const repoRoot = resolve(root, "../..");
 const distDir = resolve(root, "dist");
 const packagesDir = resolve(root, ".scratch/packages");
 const tracebackMime = "application/vnd.nteract.traceback+json";
+const requireWorkerd = process.env.PYODIDE_REQUIRE_WORKERD === "1";
+
+function workerdEnv() {
+  return Object.fromEntries(
+    ["PATH", "HOME", "TMPDIR", "TEMP", "TMP", "SYSTEMROOT"]
+      .filter((key) => process.env[key] !== undefined)
+      .map((key) => [key, process.env[key]]),
+  );
+}
 
 function findWorkerd() {
-  const explicit = process.env.WORKERD_BIN;
-  if (explicit && existsSync(explicit)) return explicit;
+  const explicit = process.env.WORKERD_BIN?.trim();
+  if (explicit) {
+    if (existsSync(explicit)) return explicit;
+    throw new Error(`WORKERD_BIN points to missing file: ${explicit}`);
+  }
+  const pagesPkg = resolve(repoRoot, "apps/pages/package.json");
+  if (existsSync(pagesPkg)) {
+    try {
+      const mod = createRequire(pagesPkg)("workerd");
+      const bin = typeof mod === "string" ? mod : mod?.default;
+      if (typeof bin === "string" && existsSync(bin)) return bin;
+    } catch {
+      // apps/pages dependencies not installed
+    }
+  }
   try {
     const found = execFileSync("which", ["workerd"], { encoding: "utf8" }).trim();
     if (found && existsSync(found)) return found;
@@ -41,20 +65,32 @@ function sha256(text) {
   return "sha256:" + createHash("sha256").update(text).digest("hex");
 }
 
-const workerdBin = findWorkerd();
+let workerdBin = null;
+let workerdError = null;
+try {
+  workerdBin = findWorkerd();
+} catch (error) {
+  workerdError = error;
+}
 const hasDist = existsSync(join(distDir, "session.js")) && existsSync(packagesDir);
 
 test(
   "bundled @nteract/pyodide-runtime executes IPython, Arrow, Matplotlib and denies outbound network on native workerd",
   {
     timeout: 90000,
-    skip: !workerdBin
-      ? "workerd binary not installed"
-      : !hasDist
-        ? "run pnpm --filter @nteract/pyodide-runtime build first"
-        : false,
+    skip:
+      workerdError || requireWorkerd
+        ? false
+        : !workerdBin
+          ? "workerd binary not installed"
+          : !hasDist
+            ? "run pnpm --filter @nteract/pyodide-runtime build first"
+            : false,
   },
   async (t) => {
+    if (workerdError) throw workerdError;
+    assert.ok(workerdBin, "workerd binary not found (set WORKERD_BIN or install apps/pages deps)");
+    assert.ok(hasDist, "run pnpm --filter @nteract/pyodide-runtime build first");
     const port = await freePort();
     const scratch = await mkdtemp(join(tmpdir(), "nteract-pyodide-workerd-"));
     const distLink = join(scratch, "dist");
@@ -99,6 +135,7 @@ ${modules.join(",\n")}
     let stderr = "";
     const child = spawn(workerdBin, ["serve", "--experimental", cfgPath], {
       stdio: ["ignore", "pipe", "pipe"],
+      env: workerdEnv(),
     });
     child.stderr.on("data", (chunk) => {
       stderr += chunk.toString("utf8");
@@ -187,5 +224,38 @@ ${modules.join(",\n")}
     const denied = await run("import js\nawait js.fetch('https://example.com')", "exec-6");
     assert.equal(denied.success, false);
     assert.ok(denied.outputs.some((o) => o.data?.[tracebackMime] || o.output_type === "error"));
+
+    const shellDenied = await run("!echo nope", "exec-7");
+    assert.equal(shellDenied.success, false);
+    assert.ok(
+      shellDenied.outputs.some((o) => o.data?.[tracebackMime] || o.output_type === "error"),
+    );
+
+    const streamSource = "print('line-1')\nprint('line-2')\nx + 3";
+    const streamRes = await fetch(`http://127.0.0.1:${port}/execute`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({
+        source: streamSource,
+        execution_id: "exec-8",
+        cell_id: "cell-exec-8",
+        stream: true,
+      }),
+      signal: AbortSignal.timeout(30000),
+    });
+    assert.equal(streamRes.status, 200);
+    const events = (await streamRes.text())
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    assert.ok(events.some((ev) => ev.type === "stream" && ev.text.includes("line-1")));
+    const finalEvent = events.at(-1);
+    assert.equal(finalEvent?.type, "result");
+    const validatedStream = validateExecutionResult(finalEvent.result, "exec-8", {
+      cellId: "cell-exec-8",
+      sourceHash: sha256(streamSource),
+    });
+    assert.equal(validatedStream.success, true);
+    assert.equal(validatedStream.outputs.at(-1).data["text/plain"], "44");
   },
 );
