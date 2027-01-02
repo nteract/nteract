@@ -2183,8 +2183,8 @@ and order the tabs, for example `weekly,meeting`. The bundled ids are `weekly`,
 `decision`, `research`, `meeting`, `explainer` and `trip`; the default order is
 `weekly`, `decision`, `research`, `meeting` and `explainer`. An empty string
 removes the examples, and the screen shows the ordinary empty state. Weekly
-review and Trip plan require the `PAGES_ASSETS` bucket binding; without it they
-are left out.
+review and the bundled Trip plan require the `PAGES_ASSETS` bucket binding;
+without it they are left out.
 
 To supply your own content for a starter, set
 `PAGES_STARTER_<ID>_MARKDOWN`, for example `PAGES_STARTER_MEETING_MARKDOWN`.

@@ -273,6 +273,13 @@ try {
     nonce: crypto.randomUUID(),
   });
   assert.equal(createdTrip.status, 200, JSON.stringify(createdTrip.body));
+  await owner.goto(`${origin}/p/${createdTrip.body.page_id}`);
+  await expect(owner.getByRole("textbox", { name: "Page title" })).toHaveValue(
+    starters.trip.title,
+    {
+      timeout: 30000,
+    },
+  );
   const trip = await tool(owner, "read_page", { page_id: createdTrip.body.page_id });
   assert.equal(
     JSON.stringify(trip.body).match(/!\[/g)?.length,
@@ -284,6 +291,11 @@ try {
   await fresh.goto(origin + "/pages");
   const configured = fresh.getByRole("region", { name: "Get started" });
   await expect(configured.getByRole("tab")).toHaveCount(3);
+  await configured.getByRole("tab", { name: starters.trip.label, exact: true }).click();
+  await expect(configured.getByText(`“${starterContent.trip.prompt}”`)).toBeVisible();
+  await expect(configured.locator(".get-started-preview .document-title")).toHaveText(
+    starters.trip.title,
+  );
   await configured.getByRole("tab", { name: starters.meeting.label, exact: true }).click();
   await expect(configured.locator(".get-started-preview")).toContainText("My deployment focus");
   await expect(configured.locator(".get-started-ask")).toHaveCount(0);
