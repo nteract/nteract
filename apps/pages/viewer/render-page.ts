@@ -59,6 +59,7 @@ import {
 import { decode } from "./wordgard-model.ts";
 import { readOnlyPageConfig } from "./wordgard-page-config.ts";
 import { PageReaderRefused, connectPageReader } from "./page-reader.ts";
+import { parseViewStateSnapshot } from "./view-state-store.ts";
 import { pageSyncAddress } from "./page-connection.ts";
 import { renderAssets } from "./render-assets.ts";
 import { renderTheme } from "./render-route.ts";
@@ -179,11 +180,13 @@ export async function connectRender(
     answer.canWrite !== false
   )
     return refused("render_connect_invalid", "The render connect answer isn't this Page's.");
+  const view_state = parseViewStateSnapshot(answer.view_state);
   return {
     answer: {
       documentId: answer.documentId,
       serverSenderId: answer.serverSenderId,
       documents: answer.documents,
+      ...(view_state && { view_state }),
     },
   };
 }

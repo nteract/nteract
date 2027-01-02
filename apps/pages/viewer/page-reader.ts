@@ -38,7 +38,7 @@ import { derivedDocumentId, sourcesDocUuid, viewDocumentId } from "../shared/doc
 import { admissionCloseOutcome } from "../shared/admission.ts";
 import { HostDocReplica } from "./host-doc-replica.ts";
 import { PageSourceStore, sourcesAnswer$ } from "./page-source-store.ts";
-import { ViewStateClient } from "./view-state-store.ts";
+import { ViewStateClient, parseViewStateSnapshot } from "./view-state-store.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
 import { connectUrl } from "./early-session.ts";
 import { connectionAccess, pageSyncAddress, socketOpened } from "./page-connection.ts";
@@ -141,9 +141,15 @@ export async function openPageReader({
     throw new PageReaderRefused("not_owner", "This account doesn't own the Page");
   if (typeof answer.serverSenderId !== "string" || typeof answer.documentId !== "string")
     throw new PageReaderRefused("unavailable", "The Page connection named no document");
+  const view_state = parseViewStateSnapshot(answer.view_state);
   return connectPageReader({
     pageId,
-    answer: answer as PageReaderAnswer,
+    answer: {
+      documentId: answer.documentId,
+      serverSenderId: answer.serverSenderId,
+      documents: answer.documents,
+      ...(view_state && { view_state }),
+    },
     address: (sender) => {
       const address = pageSyncAddress(pageId, href, null, BUILD_FEATURES);
       address.searchParams.set("sender", sender);
