@@ -157,6 +157,9 @@ export function renderNode(
             "data-callout-tone": tone ?? "neutral",
             ...(icon ? { "data-callout-icon": icon } : {}),
           },
+          ...(icon === "none"
+            ? []
+            : [["span", { "data-callout-badge": "true", "aria-hidden": "true" }]]),
           ["div", { "data-callout-content": "true" }, ...children()],
         ],
       ];

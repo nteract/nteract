@@ -53,7 +53,7 @@ dom.window.HTMLElement.prototype.scrollIntoView ??= () => {};
 after(() => dom.window.close());
 
 const { Wordgard } = await import("wordgard/editor");
-const { parse } = await import("wordgard/doc");
+const { Slice, parse, serialize } = await import("wordgard/doc");
 const { GardState, GardSelection } = await import("wordgard/state");
 const { Command, insertText } = await import("wordgard/command");
 const { history, undo } = await import("wordgard/history");
@@ -63,6 +63,7 @@ const { exportMarkdown: treeMarkdown } = await import("../model/markdown-seriali
 const { calloutAttrsOf } = await import("../model/callout-nodes.ts");
 const { pageNodes } = await import("./wordgard-page-config.ts");
 const { pastedCommentHTML, pastedPageHTML } = await import("./wordgard-model.ts");
+const { markdownShortcuts } = await import("./wordgard-shortcuts.ts");
 const { toggleCallout, updateCalloutTone, updateCalloutIcon, unwrapCallout } =
   await import("./wordgard-callouts.ts");
 
@@ -315,5 +316,109 @@ test("calloutInputRule wraps !> and !>warn prefixes into native Callouts", () =>
     } finally {
       cleanup();
     }
+  }
+});
+
+test("Wordgard serialize.slice round-trips full Callout and partial inner selections", () => {
+  const { editor, cleanup } = mountEditor(
+    '<Callout tone="warning" icon="flame">\nBurn rate is high.\n\nKeep watching.\n</Callout>',
+  );
+  try {
+    const parser = new DOMParser();
+    const wrap = (frag) => {
+      const div = document.createElement("div");
+      div.appendChild(frag);
+      return div.innerHTML;
+    };
+
+    // Full Callout slice copied via serialize.slice restores Callout + marks on paste.
+    const fullSlice = new Slice(
+      editor.state.doc.slice(0, editor.state.doc.length),
+      editor.state.doc.contextAt(0),
+    );
+    const fullHtml = wrap(serialize.slice(fullSlice, { openAttr: true }).toDOM(document));
+    const parsedFull = parse.slice(
+      editor.state.schema,
+      parser.parseFromString(pastedPageHTML(fullHtml, "callout-page", parser), "text/html").body,
+      {},
+    );
+    const fullTarget = mountEditor("");
+    try {
+      fullTarget.editor.dispatch({
+        changes: { from: 0, to: fullTarget.editor.state.doc.length, fit: parsedFull },
+      });
+      assert.equal(
+        treeMarkdown(fullTarget.editor.state.doc),
+        '<Callout tone="warning" icon="flame">\nBurn rate is high.\n\nKeep watching.\n</Callout>',
+      );
+    } finally {
+      fullTarget.cleanup();
+    }
+
+    // Partial inner selection ("Burn rate") copies cleanly as plain inline text.
+    const partialSlice = new Slice(editor.state.doc.slice(2, 11), editor.state.doc.contextAt(2));
+    const partialHtml = wrap(serialize.slice(partialSlice, { openAttr: true }).toDOM(document));
+    assert.match(partialHtml, /Burn rate/);
+    assert.equal(partialHtml.includes("data-pages-callout"), false);
+  } finally {
+    cleanup();
+  }
+});
+
+test("style menu supports Arrow/Home/End/Tab keyboard navigation and closes on editor unmount", async () => {
+  const { host, cleanup } = mountEditor('<Callout tone="info">\nKeyboard test.\n</Callout>');
+  try {
+    const badge = host.querySelector("button.pages-callout-badge-button");
+    badge.click();
+    const menu = document.body.querySelector(".pages-callout-menu");
+    assert.ok(menu);
+    const items = [...menu.querySelectorAll("button")];
+    assert.equal(document.activeElement, items[0]);
+
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
+    assert.equal(document.activeElement, items[1]);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "End", bubbles: true }));
+    assert.equal(document.activeElement, items[items.length - 1]);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Home", bubbles: true }));
+    assert.equal(document.activeElement, items[0]);
+    document.dispatchEvent(new KeyboardEvent("keydown", { key: "Tab", bubbles: true }));
+    assert.equal(document.body.querySelector(".pages-callout-menu"), null);
+
+    // Reopen and remove host from DOM -> MutationObserver tears down the floating menu.
+    badge.click();
+    assert.ok(document.body.querySelector(".pages-callout-menu"));
+    host.remove();
+    await new Promise((r) => setTimeout(r, 0));
+    assert.equal(document.body.querySelector(".pages-callout-menu"), null);
+  } finally {
+    cleanup();
+  }
+});
+
+test("comment markdownShortcuts({ callouts: false }) ignores !> after a line break", () => {
+  const host = document.createElement("div");
+  document.body.appendChild(host);
+  const editor = new Wordgard({
+    parent: host,
+    doc: parseMarkdown("First line  \n"),
+    config: [
+      ...markdownShortcuts({ callouts: false }),
+      ...elements.map((el) => GardState.schemaElement.of(el)),
+    ],
+  });
+  try {
+    const end = editor.state.doc.length - 1;
+    editor.dispatch({ selection: GardSelection.cursor(end) });
+    for (const ch of "!> ") {
+      Command.dispatch(editor, insertText, {
+        from: editor.state.selection.from,
+        to: editor.state.selection.to,
+        insert: ch,
+        userEvent: "input.type",
+      });
+    }
+    assert.equal(treeMarkdown(editor.state.doc).includes("<Callout"), false);
+  } finally {
+    host.remove();
   }
 });

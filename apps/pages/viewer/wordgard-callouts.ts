@@ -125,10 +125,17 @@ function openCalloutMenu(
   }
   closeActiveMenu();
 
+  const initialContainer = anchor.closest('[data-pages-callout="true"]');
+  const initialNode = initialContainer ? editor.nodeFromDOM(initialContainer) : null;
+  const fallbackPos = initialNode?.node.type === Callout.type ? initialNode.pos : null;
+
   const resolvePosition = (): number | null => {
-    const container = anchor.closest('[data-pages-callout="true"]');
+    const container = anchor.isConnected ? anchor.closest('[data-pages-callout="true"]') : null;
     const current = container ? editor.nodeFromDOM(container) : null;
-    return current?.node.type === Callout.type ? current.pos : null;
+    if (current?.node.type === Callout.type) return current.pos;
+    if (fallbackPos !== null && editor.state.doc.nodeAt(fallbackPos)?.type === Callout.type)
+      return fallbackPos;
+    return null;
   };
 
   const menu = document.createElement("div");
@@ -249,6 +256,8 @@ function openCalloutMenu(
 
   anchor.setAttribute("aria-expanded", "true");
 
+  const buttons = () => [...menu.querySelectorAll("button")] as HTMLButtonElement[];
+
   const onPointerDown = (event: Event) => {
     const target = event.target as Node | null;
     if (target && (menu.contains(target) || anchor.contains(target))) return;
@@ -258,14 +267,52 @@ function openCalloutMenu(
     if (event.key === "Escape") {
       event.preventDefault();
       close();
-      anchor.focus();
+      if (anchor.isConnected) anchor.focus();
+      return;
+    }
+    if (event.key === "Tab") {
+      close();
+      return;
+    }
+    const items = buttons();
+    if (!items.length) return;
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement);
+    if (event.key === "ArrowDown" || event.key === "ArrowRight") {
+      event.preventDefault();
+      items[(currentIndex + 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "ArrowUp" || event.key === "ArrowLeft") {
+      event.preventDefault();
+      items[(currentIndex - 1 + items.length) % items.length]?.focus();
+    } else if (event.key === "Home") {
+      event.preventDefault();
+      items[0]?.focus();
+    } else if (event.key === "End") {
+      event.preventDefault();
+      items[items.length - 1]?.focus();
     }
   };
+  const onFocusOut = (event: FocusEvent) => {
+    const next = event.relatedTarget as Node | null;
+    if (next && (menu.contains(next) || anchor.contains(next))) return;
+    if (!next) return;
+    close();
+  };
   const onViewportChange = () => close();
+  const disconnectObserver =
+    typeof MutationObserver === "function"
+      ? new MutationObserver(() => {
+          if (!editor.dom.isConnected) close();
+        })
+      : null;
+  if (disconnectObserver && editor.dom.parentNode) {
+    disconnectObserver.observe(document.body, { childList: true, subtree: true });
+  }
 
   const close = () => {
     if (activeMenu?.el === menu) activeMenu = null;
-    anchor.setAttribute("aria-expanded", "false");
+    if (anchor.isConnected) anchor.setAttribute("aria-expanded", "false");
+    disconnectObserver?.disconnect();
+    menu.removeEventListener("focusout", onFocusOut);
     document.removeEventListener("pointerdown", onPointerDown, true);
     document.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("resize", onViewportChange);
@@ -274,12 +321,12 @@ function openCalloutMenu(
   };
 
   activeMenu = { el: menu, anchor, close };
+  menu.addEventListener("focusout", onFocusOut);
   document.addEventListener("pointerdown", onPointerDown, true);
   document.addEventListener("keydown", onKeyDown, true);
   window.addEventListener("resize", onViewportChange);
   window.addEventListener("scroll", onViewportChange, true);
-  const firstOption = menu.querySelector("button") as HTMLButtonElement | null;
-  firstOption?.focus();
+  buttons()[0]?.focus();
 }
 
 type CalloutBadgeValue = {

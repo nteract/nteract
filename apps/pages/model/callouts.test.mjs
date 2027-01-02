@@ -21,6 +21,7 @@ import { scanMarkdown } from "./markdown-scan.ts";
 import { documentFeatures } from "./schema-features.ts";
 import { projectReadContent } from "./read-content.ts";
 import { validateRichSpans } from "./richtext-spans.ts";
+import { validateCommentSpans } from "./comment-content.ts";
 import { pagePreview } from "./page-preview.ts";
 import { Leaf } from "wordgard/doc";
 
@@ -223,15 +224,19 @@ test("set_node, replace_match, and format_match edit Callouts in place and keep 
   assert.equal(read2.outline[0].node_id, calloutId);
   assert.deepEqual(read2.outline[0].attrs, { tone: "warning", icon: "flame" });
 
-  // Hide icon with icon: "none", then reset to tone default with icon: null, and tone: "neutral".
+  // Hide icon with icon: "none", then reset to tone default with icon: "default" and tone: "neutral".
   doc = editPage(doc, [{ op: "set_node", node_id: calloutId, attrs: { icon: "none" } }]);
   assert.deepEqual(projectReadContent(doc, {}).outline[0].attrs, {
     tone: "warning",
     icon: "none",
   });
   doc = editPage(doc, [
-    { op: "set_node", node_id: calloutId, attrs: { tone: "neutral", icon: null } },
+    { op: "set_node", node_id: calloutId, attrs: { tone: "neutral", icon: "default" } },
   ]);
+  assert.deepEqual(projectReadContent(doc, {}).outline[0].attrs, { tone: "neutral" });
+  // null also resets icon to tone default.
+  doc = editPage(doc, [{ op: "set_node", node_id: calloutId, attrs: { icon: "flame" } }]);
+  doc = editPage(doc, [{ op: "set_node", node_id: calloutId, attrs: { icon: null } }]);
   assert.deepEqual(projectReadContent(doc, {}).outline[0].attrs, { tone: "neutral" });
 
   // set_node with match_text on first paragraph also updates the Callout in place.
@@ -295,8 +300,10 @@ test("read_page annotated projection annotates channel components inside <Callou
   A.free(doc);
 });
 
-test("pagePreview emits data-pages-callout markup for first-paint parity", () => {
-  const doc = makePage('<Callout tone="success" icon="sparkles">\nAll clear.\n</Callout>');
+test("pagePreview emits badge placeholder for icon callouts and omits it for icon=none", () => {
+  const doc = makePage(
+    '<Callout tone="success" icon="sparkles">\nAll clear.\n</Callout>\n\n<Callout tone="info" icon="none">\nFlush.\n</Callout>',
+  );
   const preview = pagePreview(doc);
   assert.deepEqual(preview.blocks[0].content[0], [
     "div",
@@ -305,7 +312,92 @@ test("pagePreview emits data-pages-callout markup for first-paint parity", () =>
       "data-callout-tone": "success",
       "data-callout-icon": "sparkles",
     },
+    ["span", { "data-callout-badge": "true", "aria-hidden": "true" }],
     ["div", { "data-callout-content": "true" }, ["p", {}, "All clear."]],
   ]);
+  assert.deepEqual(preview.blocks[0].content[1], [
+    "div",
+    {
+      "data-pages-callout": "true",
+      "data-callout-tone": "info",
+      "data-callout-icon": "none",
+    },
+    ["div", { "data-callout-content": "true" }, ["p", {}, "Flush."]],
+  ]);
   A.free(doc);
+});
+
+test("under-indented callouts in lists or lazy quotes are refused instead of silently dropping text", () => {
+  const underIndentedList = '- <Callout tone="info">\nImportant text\n</Callout>';
+  assert.ok(scanMarkdown(underIndentedList).found.length > 0);
+  assert.match(treeMarkdown(parseMarkdown(underIndentedList)), /Important text/);
+
+  const lazyQuote = "> <Callout>\nImportant quote text\n> </Callout>";
+  assert.ok(scanMarkdown(lazyQuote).found.length > 0);
+  assert.match(treeMarkdown(parseMarkdown(lazyQuote)), /Important quote text/);
+
+  // Single-line callout inside nested blockquotes still catches raw HTML inside its body.
+  const nestedQuoteHtml = "> > > <Callout>x<br></Callout>";
+  assert.ok(scanMarkdown(nestedQuoteHtml).found.length > 0);
+});
+
+test("fences on list marker lines inside Callout and large unclosed opener runs behave cleanly", () => {
+  const listFence = ["<Callout>", "- ```", "  code", "  ```", "</Callout>"].join("\n");
+  assert.deepEqual(scanMarkdown(listFence).found, []);
+  const tree = parseMarkdown(listFence);
+  assert.match(treeMarkdown(tree), /<Callout>/);
+  assert.match(treeMarkdown(tree), /code/);
+
+  // Unclosed callout in list item 1 does not break a valid callout in list item 2.
+  const mixedItems = [
+    "- <Callout>\n  unclosed",
+    "",
+    '- <Callout tone="info">\n  valid\n  </Callout>',
+  ].join("\n");
+  const mixedTree = parseMarkdown(mixedItems);
+  assert.match(treeMarkdown(mixedTree), /<Callout tone="info">\n  valid\n  <\/Callout>/);
+
+  // Many unclosed <Callout> openers scan in linear time (not O(N^2)).
+  const unclosedRun = Array.from({ length: 250 }, () => "<Callout>").join("\n");
+  const started = performance.now();
+  assert.ok(scanMarkdown(unclosedRun).found.length > 0);
+  assert.ok(performance.now() - started < 500, "unclosed callout scan stayed linear");
+});
+
+test("validateCommentSpans rejects stored callout markers", () => {
+  const doc = makePage('<Callout tone="info">\nNot allowed in comments.\n</Callout>');
+  const id = orderedBlockIds(doc)[0];
+  assert.throws(() => validateCommentSpans(A.spans(doc, textPath(id))), /callout/i);
+  A.free(doc);
+});
+
+test("concurrent tone and text edits merge cleanly and preserve Automerge cursors", () => {
+  const base = makePage('<Callout tone="info">\nRunway is healthy.\n</Callout>');
+  const id = orderedBlockIds(base)[0];
+  const path = textPath(id);
+  const calloutId = projectReadContent(base, {}).outline[0].node_id;
+  const wordIndex = base.blocks[id].richText.indexOf("healthy");
+  const cursor = A.getCursor(base, path, wordIndex);
+
+  // Peer A changes Callout tone/icon via set_node; Peer B edits inner prose concurrently.
+  const peerA = editPage(base, [
+    { op: "set_node", node_id: calloutId, attrs: { tone: "warning", icon: "flame" } },
+  ]);
+  const peerB = editPage(base, [
+    { op: "replace_match", node_id: calloutId, match_text: "Runway", replacement: "Cash runway" },
+  ]);
+
+  const merged = A.merge(A.clone(peerA), peerB);
+  assert.equal(
+    blockMarkdown(merged.blocks[id], merged.page_id),
+    '<Callout tone="warning" icon="flame">\nCash runway is healthy.\n</Callout>',
+  );
+  // Comment cursor anchored on "healthy" still points directly at "healthy".
+  const pos = A.getCursorPosition(merged, path, cursor);
+  assert.equal(merged.blocks[id].richText.slice(pos, pos + 7), "healthy");
+
+  A.free(base);
+  A.free(peerA);
+  A.free(peerB);
+  A.free(merged);
 });

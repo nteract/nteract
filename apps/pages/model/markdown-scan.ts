@@ -238,10 +238,14 @@ export function scanMarkdown(
     )
       masked.fill(1, start, end);
     else if (token.type === "pages_callout_open" && token.meta?.singleLine) {
-      const openEnd = Number(token.meta.openEnd ?? 0);
-      const closeStart = Number(token.meta.closeStart ?? 0);
-      if (openEnd > 0) masked.fill(1, start, Math.min(end, start + openEnd));
-      if (closeStart > 0) masked.fill(1, Math.min(end, start + closeStart), end);
+      const openStart = Number(token.meta.openStart ?? start);
+      const openEnd = Number(token.meta.openEnd ?? openStart);
+      const closeStart = Number(token.meta.closeStart ?? end);
+      const closeEnd = Number(token.meta.closeEnd ?? end);
+      if (openEnd > openStart)
+        masked.fill(1, Math.max(0, openStart), Math.min(masked.length, openEnd));
+      if (closeEnd > closeStart)
+        masked.fill(1, Math.max(0, closeStart), Math.min(masked.length, closeEnd));
     } else if (token.type === "inline") inline.push([start, end, false]);
     else if (token.type === "table_open")
       for (let line = token.map[0]; line < token.map[1]; line++) {

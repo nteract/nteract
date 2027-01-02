@@ -38,7 +38,7 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ["blockquote", "> quotes"],
   [
     "callout",
-    '<Callout tone="neutral|info|success|warning|destructive|accent" icon="…|none">…</Callout> editable callout containers holding full Markdown blocks (paragraphs, headings, lists, code, inline components); omit tone for neutral, omit icon for the tone\'s default Lucide icon, or pass icon="none" to hide it (also settable via set_node attrs {tone, icon} with or without match_text)',
+    '<Callout tone="neutral|info|success|warning|destructive|accent" icon="…|none">…</Callout> editable callout containers holding full Markdown blocks (paragraphs, headings, lists, code, inline components); omit tone for neutral, omit icon for the tone\'s default Lucide icon, or pass icon="none" to hide it (set_node accepts attrs {tone, icon} with or without match_text; pass icon: "default" or null to restore the tone default)',
   ],
   ["table", "pipe tables (the first row is the header; |:---:| aligns a column)"],
   ["horizontal-rule", "--- rules"],

@@ -143,7 +143,7 @@ function nativeConfig({
     taskLists(),
     blockquote(),
     codeBlock(),
-    markdownShortcuts(),
+    markdownShortcuts({ callouts: false }),
     tables({ cellContent: "inline", cellSpanning: false }),
     tablePresentation,
     tableKeys,

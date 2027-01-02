@@ -105,12 +105,12 @@ function attrValue(name: string, value: unknown): NormalizedAttrValue {
     return language;
   }
   if (spec.type === "icon") {
-    if (value === null && spec.nullable) return null;
+    if ((value === null || value === "default") && spec.nullable) return null;
     if (value === "none" && spec.nullable) return "none";
     const normalized = normalizeIconName(value);
     if (!normalized)
       throw invalidAttr(
-        `${name} takes a curated Lucide kebab-case icon name from /llms/rich-content.txt${spec.nullable ? ' (or null / "none" to clear)' : ""}`,
+        `${name} takes a curated Lucide kebab-case icon name from /llms/rich-content.txt${spec.nullable ? ' ("default" or null to reset, "none" to clear/hide)' : ""}`,
       );
     return normalized;
   }

@@ -13,8 +13,14 @@ interface CalloutToken {
   attrSet(name: string, value: string): void;
 }
 
+interface CalloutEnv {
+  commentBody?: boolean;
+  /** Memoizes failed close scans per `(blkIndent, endLine)` so N unclosed openers stay O(N). */
+  _calloutUnclosed?: Map<string, number>;
+}
+
 interface CalloutBlockState {
-  env: { commentBody?: boolean };
+  env: CalloutEnv;
   src: string;
   line: number;
   lineMax: number;
@@ -24,6 +30,7 @@ interface CalloutBlockState {
   tShift: number[];
   blkIndent: number;
   sCount: number[];
+  isEmpty(line: number): boolean;
   md: {
     block: {
       tokenize(state: CalloutBlockState, startLine: number, endLine: number): void;
@@ -33,6 +40,7 @@ interface CalloutBlockState {
 }
 
 const FENCE_OPEN = /^(`{3,}|~{3,})/;
+const CONTAINER_PREFIX = /^(?:[ \t]*>[ \t]?|[ \t]*(?:[-+*]|\d{1,9}[.)])[ \t]+)+/;
 
 function lineContent(state: CalloutBlockState, line: number): string {
   return state.src.slice(state.bMarks[line] + state.tShift[line], state.eMarks[line]);
@@ -46,6 +54,34 @@ function isMultiLineCalloutOpen(line: string): boolean {
   return /^[ \t]*$/.test(line.slice(open[0].length));
 }
 
+function matchFenceOpen(text: string): { char: string; len: number } | null {
+  const candidates = [text];
+  const stripped = text.replace(CONTAINER_PREFIX, "");
+  if (stripped !== text) candidates.push(stripped);
+  for (const candidate of candidates) {
+    const fence = FENCE_OPEN.exec(candidate);
+    if (!fence) continue;
+    const marker = fence[1];
+    // Backtick fence info strings cannot contain backticks (CommonMark).
+    if (marker[0] !== "`" || !candidate.slice(marker.length).includes("`")) {
+      return { char: marker[0], len: marker.length };
+    }
+  }
+  return null;
+}
+
+function isFenceClose(text: string, fenceChar: string, fenceLen: number): boolean {
+  const candidates = [text];
+  const stripped = text.replace(/^(?:[ \t]*>[ \t]?)+/, "").trimStart();
+  if (stripped !== text) candidates.push(stripped);
+  for (const candidate of candidates) {
+    let run = 0;
+    while (run < candidate.length && candidate[run] === fenceChar) run++;
+    if (run >= fenceLen && /^[ \t]*$/.test(candidate.slice(run))) return true;
+  }
+  return false;
+}
+
 export function installCalloutRules(md: MarkdownIt) {
   md.block.ruler.before(
     "fence",
@@ -54,7 +90,9 @@ export function installCalloutRules(md: MarkdownIt) {
       if (state.env.commentBody) return false;
       if (state.sCount[startLine] - state.blkIndent >= 4) return false;
 
-      const firstLine = lineContent(state, startLine);
+      const start = state.bMarks[startLine] + state.tShift[startLine];
+      const max = state.eMarks[startLine];
+      const firstLine = state.src.slice(start, max);
       if (!firstLine.startsWith("<Callout")) return false;
       const openMatch = CALLOUT_OPEN_PREFIX.exec(firstLine);
       if (!openMatch) return false;
@@ -77,8 +115,10 @@ export function installCalloutRules(md: MarkdownIt) {
         if (attrs.icon) open.attrSet("icon", attrs.icon);
         open.meta = {
           singleLine: true,
-          openEnd: state.tShift[startLine] + openTag.length,
-          closeStart: state.tShift[startLine] + openTag.length + closeIdx,
+          openStart: start,
+          openEnd: start + openTag.length,
+          closeStart: start + openTag.length + closeIdx,
+          closeEnd: max,
         };
         if (inner) {
           const pOpen = state.push("paragraph_open", "p", 1);
@@ -97,36 +137,43 @@ export function installCalloutRules(md: MarkdownIt) {
       // Multi-line form: opening tag must occupy the line alone.
       if (!/^[ \t]*$/.test(tail)) return false;
 
-      // Scan forward for the matching `</Callout>`, ignoring fenced code blocks
-      // and tracking nested `<Callout>` depth.
+      const cacheKey = `${state.blkIndent}:${endLine}`;
+      const unclosed = (state.env._calloutUnclosed ??= new Map());
+      const knownFailFrom = unclosed.get(cacheKey);
+      if (knownFailFrom !== undefined && startLine >= knownFailFrom) return false;
+
+      // Scan forward for the matching `</Callout>`, stopping at container
+      // boundaries (`sCount < blkIndent`), ignoring fenced code blocks
+      // (including fences on list/quote lines), and tracking nested depth.
       let depth = 1;
       let closeLine = -1;
       let fenceChar: string | null = null;
       let fenceLen = 0;
+      let sawAnyClose = false;
+      let stoppedAtBoundary = false;
 
       for (let line = startLine + 1; line < endLine; line++) {
-        if (state.sCount[line] - state.blkIndent >= 4) continue;
+        if (!state.isEmpty(line) && state.sCount[line] < state.blkIndent) {
+          stoppedAtBoundary = true;
+          break;
+        }
         const text = lineContent(state, line);
         if (fenceChar) {
-          let run = 0;
-          while (run < text.length && text[run] === fenceChar) run++;
-          if (run >= fenceLen && /^[ \t]*$/.test(text.slice(run))) {
+          if (isFenceClose(text, fenceChar, fenceLen)) {
             fenceChar = null;
             fenceLen = 0;
           }
           continue;
         }
-        const fence = FENCE_OPEN.exec(text);
+        if (state.sCount[line] - state.blkIndent >= 4) continue;
+        const fence = matchFenceOpen(text);
         if (fence) {
-          const marker = fence[1];
-          // Backtick fence info strings cannot contain backticks (CommonMark).
-          if (marker[0] !== "`" || !text.slice(marker.length).includes("`")) {
-            fenceChar = marker[0];
-            fenceLen = marker.length;
-            continue;
-          }
+          fenceChar = fence.char;
+          fenceLen = fence.len;
+          continue;
         }
         if (CALLOUT_CLOSE_LINE.test(text)) {
+          sawAnyClose = true;
           depth--;
           if (depth === 0) {
             closeLine = line;
@@ -137,7 +184,16 @@ export function installCalloutRules(md: MarkdownIt) {
         }
       }
 
-      if (closeLine < 0) return false;
+      if (closeLine < 0) {
+        // When no closing tag existed anywhere down to endLine (and we weren't
+        // stopped early by a list/quote dedent), no later opener in this
+        // container can close either.
+        if (!sawAnyClose && !fenceChar && !stoppedAtBoundary) {
+          const prev = unclosed.get(cacheKey);
+          if (prev === undefined || startLine < prev) unclosed.set(cacheKey, startLine);
+        }
+        return false;
+      }
       if (silent) return true;
 
       const oldParent = state.parentType;

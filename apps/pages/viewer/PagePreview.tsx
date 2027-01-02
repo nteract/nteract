@@ -85,6 +85,7 @@ const DATA = new Set([
   "data-pages-callout",
   "data-callout-tone",
   "data-callout-icon",
+  "data-callout-badge",
   "data-callout-content",
   // Cards (model/page-card.ts): image and dataframe stand-ins, and a code
   // block's language.

@@ -2547,7 +2547,8 @@ span.unknown-node {
   [data-pages-callout="true"][data-callout-tone]:not([data-callout-tone="neutral"]) {
   --callout-bg: color-mix(in srgb, var(--callout-sev) 10%, var(--card));
 }
-.wordgard-document .pages-callout-badge {
+.wordgard-document .pages-callout-badge,
+.wordgard-document [data-callout-badge="true"] {
   display: inline-flex;
   align-items: center;
   justify-content: center;
