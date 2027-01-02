@@ -372,6 +372,38 @@ function visibleMatches(
   return matches;
 }
 
+const MAYBE_MARKDOWN_DELIMITERS = /\*\*|__|~~|`|\*/;
+
+function stripMarkdownDelimiters(text: string): string {
+  return text
+    .replace(/`([^`]+)`/g, "$1")
+    .replace(/\*\*([^*]+)\*\*/g, "$1")
+    .replace(/__([^_]+)__/g, "$1")
+    .replace(/~~([^~]+)~~/g, "$1")
+    .replace(/\*([^*]+)\*/g, "$1");
+}
+
+function visibleTextMatchHint(
+  doc: A.Doc<PageDoc>,
+  id: string,
+  effective: PassageInput,
+  reads: BlockReads | undefined,
+): string {
+  const raw = typeof effective.match_text === "string" ? effective.match_text : "";
+  if (!raw || !MAYBE_MARKDOWN_DELIMITERS.test(raw)) return "";
+  const stripped = stripMarkdownDelimiters(raw);
+  if (!stripped || stripped === raw) return "";
+  try {
+    if (visibleMatches(doc, id, { ...effective, match_text: stripped }, reads).length !== 1)
+      return "";
+  } catch {
+    return "";
+  }
+  let preview = stripped.slice(0, 120);
+  if (/[\ud800-\udbff]$/.test(preview)) preview = preview.slice(0, -1);
+  return ` Plain visible text ${JSON.stringify(preview)} matches once in this node.`;
+}
+
 /**
  * One match as a range. It must start and end between grapheme clusters: a
  * match that cuts an accented letter, an emoji sequence or a flag would
@@ -458,7 +490,7 @@ export function findUniqueVisibleRange(
   if (matches.length === 0)
     throw refused(
       "match_zero",
-      `${op} found 0 matches. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs) within a single node; read the node again if the text changed.`,
+      `${op} found 0 matches. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs) within a single node; read the node again if the text changed.${visibleTextMatchHint(doc, id, effective, reads)}`,
       "match_text",
     );
   if (matches.length > 1)
@@ -501,7 +533,7 @@ export function findAllVisibleRanges(
   if (!ranges.length)
     throw refused(
       "match_zero",
-      `${effective.op} found 0 matches; at least one is required. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs).`,
+      `${effective.op} found 0 matches; at least one is required. match_text matches plain visible text without Markdown syntax (no backticks, **, or link URLs).${matches.length === 0 ? visibleTextMatchHint(doc, id, effective, reads) : ""}`,
       "match_text",
     );
   return ranges;

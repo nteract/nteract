@@ -2,6 +2,9 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import * as A from "@automerge/automerge";
 import { componentFormattingWarning } from "./component-formatting-warning.ts";
+import { markdownCommentSpans } from "./comment-content.ts";
+import { unsupportedMarkdown } from "./markdown-scan.ts";
+import { exportMarkdown, parseAgentMarkdown } from "./richtext.ts";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { nodeAddresses } from "./addresses.ts";
 import { listItemsInBlock } from "./list-items.ts";
@@ -279,4 +282,74 @@ test("crossing marks that must reopen expel leading whitespace before reopening"
     });
   });
   assert.equal(projectReadContent(doc).blocks[0].markdown, "*a**b*** **price**");
+});
+
+test("wrapped inline math in Page prose normalizes cleanly with warnings while links and comments still refuse", () => {
+  assert.equal(componentFormattingWarning("Plain $x$ and $5 currency."), null);
+  assert.equal(componentFormattingWarning("`**$x$**`"), null);
+
+  const boldWarn = componentFormattingWarning("**$x$**");
+  assert.ok(boldWarn);
+  assert.equal(boldWarn.code, "component_formatting_normalized");
+  assert.deepEqual(boldWarn.components, [{ component: "Math", markup: "$x$", dropped: ["bold"] }]);
+  assert.match(boldWarn.suggested_action, /Inline math/);
+
+  const keyPath = "**Key path ($A \\to B$):**";
+  const keyPathWarn = componentFormattingWarning(keyPath);
+  assert.ok(keyPathWarn);
+  assert.deepEqual(keyPathWarn.components, [
+    { component: "Math", markup: "$A \\to B$", dropped: ["bold"] },
+  ]);
+
+  const parsed = parseAgentMarkdown(keyPath);
+  assert.equal(parsed.firstChild.content.length, 3);
+  assert.equal(parsed.firstChild.content[0].param, "Key path (");
+  assert.ok(parsed.firstChild.content[0].marks.some((mark) => mark.type.name === "Strong"));
+  assert.equal(parsed.firstChild.content[1].type.name, "PagesInlineMath");
+  assert.equal(parsed.firstChild.content[1].param, "A \\to B");
+  assert.equal(parsed.firstChild.content[1].marks.length, 0);
+  assert.equal(parsed.firstChild.content[2].param, "):");
+  assert.ok(parsed.firstChild.content[2].marks.some((mark) => mark.type.name === "Strong"));
+
+  const exported = exportMarkdown(parsed);
+  assert.equal(exported, "**Key path (**$A \\to B$**):**");
+  assert.ok(parseAgentMarkdown(exported).eq(parsed));
+
+  let doc = A.change(A.from(createPageData({ pageId: "p-math", title: "Math" })), (draft) =>
+    initializePage(draft, "Lead"),
+  );
+  const [firstNodeId] = nodeAddresses(doc, orderedBlockIds(doc)[0]);
+  let result;
+  doc = A.change(doc, (draft) => {
+    result = applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          {
+            op: "insert_markdown",
+            markdown: keyPath,
+            after_node_id: firstNodeId,
+          },
+        ],
+      },
+    });
+  });
+  assert.equal(result.edits[0].warnings?.length, 1);
+  assert.equal(result.edits[0].warnings[0].code, "component_formatting_normalized");
+  assert.deepEqual(result.edits[0].warnings[0].components, [
+    { component: "Math", markup: "$A \\to B$", dropped: ["bold"] },
+  ]);
+  const insertedMarkdown = projectReadContent(doc)
+    .blocks.map((block) => block.markdown)
+    .join("\n\n");
+  assert.equal(insertedMarkdown, "Lead\n\n**Key path (**$A \\to B$**):**");
+
+  // Linked math and comments still refuse.
+  assert.equal(unsupportedMarkdown("[$x$](https://example.com)")?.construct, "wrapped-math");
+  assert.equal(unsupportedMarkdown("[**$x$**](https://example.com)")?.construct, "wrapped-math");
+  assert.throws(
+    () => markdownCommentSpans("**$x$**"),
+    (error) =>
+      error?.code === "unsupported_markdown" && error.details?.unsupported?.construct === "math",
+  );
 });
