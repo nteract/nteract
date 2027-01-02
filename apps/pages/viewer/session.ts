@@ -81,7 +81,7 @@ import {
   sourcesDocUuid,
   viewDocumentId as deriveViewDocumentId,
 } from "../shared/document-ids.ts";
-import { ViewStateClient } from "./view-state-store.ts";
+import { ViewStateClient, parseViewStateSnapshot } from "./view-state-store.ts";
 import { TableReplicas } from "./table-replicas.ts";
 import { liveTableSources } from "./table-source.ts";
 import { VIEW_CLOSE_DELAY_MS, ViewReplicas } from "./view-replicas.ts";
@@ -250,20 +250,7 @@ function connectionResponse(
 ): Connection {
   if (typeof value.serverSenderId !== "string") throw Error("Missing host sender ID");
   const recovery = value.recovery;
-  const rawViewState = value.view_state;
-  const view_state =
-    plainObject(rawViewState) &&
-    typeof rawViewState.seq === "number" &&
-    plainObject(rawViewState.values)
-      ? {
-          seq: rawViewState.seq,
-          values: Object.fromEntries(
-            Object.entries(rawViewState.values).filter(
-              (entry): entry is [string, string] => typeof entry[1] === "string",
-            ),
-          ),
-        }
-      : undefined;
+  const view_state = parseViewStateSnapshot(value.view_state);
   return {
     ...value,
     identity,

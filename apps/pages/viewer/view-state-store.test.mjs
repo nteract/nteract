@@ -8,6 +8,7 @@ import {
   confirmedViewStateDoc,
   effectiveViewStateDoc,
   initialViewStateClientState,
+  parseViewStateSnapshot,
   viewStateClientStep,
 } from "./view-state-store.ts";
 
@@ -316,4 +317,25 @@ test("ViewStateClient.reset clears replica state without completing observables 
   client.seed({ seq: 99, values: { [K_A]: "99" } });
   assert.equal(client.isReady(), false);
   sub.unsubscribe();
+});
+
+test("parseViewStateSnapshot validates seq and keeps only string values", () => {
+  assert.deepEqual(parseViewStateSnapshot({ seq: 0, values: { [K_A]: "1", nonString: 2 } }), {
+    seq: 0,
+    values: { [K_A]: "1" },
+  });
+  for (const bad of [
+    undefined,
+    null,
+    [],
+    { seq: -1, values: {} },
+    { seq: 1.5, values: {} },
+    { seq: Number.NaN, values: {} },
+    { seq: Number.POSITIVE_INFINITY, values: {} },
+    { seq: "1", values: {} },
+    { seq: 1, values: null },
+    { seq: 1, values: [] },
+  ]) {
+    assert.equal(parseViewStateSnapshot(bad), undefined);
+  }
 });

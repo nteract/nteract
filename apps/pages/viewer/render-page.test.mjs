@@ -43,7 +43,10 @@ dom.window.Range.prototype.getClientRects = () => [];
 dom.window.Range.prototype.getBoundingClientRect = empty;
 
 const { PageReaderRefused } = await import("./page-reader.ts");
-const { ASK_FOR_A_NEW_LINK, renderPage, savedView } = await import("./render-page.ts");
+const { ASK_FOR_A_NEW_LINK, connectRender, renderPage, savedView } =
+  await import("./render-page.ts");
+const { ViewStateClient } = await import("./view-state-store.ts");
+const { channelStateKey } = await import("../shared/view-state.ts");
 const {
   RENDER_ENDED_SELECTOR,
   RENDER_REPORT_ID,
@@ -160,7 +163,7 @@ test("a fresh link is spent, then connect and the reader follow over the render 
   assert.equal(opened.length, 1);
   const [options] = opened;
   assert.equal(options.awaitSources, true, "the reader waits for the sources document's answer");
-  assert.equal(options.awaitState, true, "the reader waits for pages.state when advertised");
+  assert.equal(options.awaitState, true, "the reader hydrates view state when advertised");
   assert.equal(options.signal, signals[0]);
   assert.deepEqual(options.answer, {
     documentId: "doc",
@@ -687,5 +690,88 @@ test("?view= passes the reader's stateDoc$ into a persisted module view on rende
     assert.ok(stateReads > 0, "the rendered module view subscribed to reader.stateDoc$");
   } finally {
     store.destroy();
+  }
+});
+
+test("connectRender forwards valid view_state and drops malformed snapshots", async () => {
+  const countKey = channelStateKey("demo.count");
+  const valid = await connectRender(
+    async () =>
+      Response.json(
+        answer({
+          view_state: { seq: 3, values: { [countKey]: "42", bad: 99, alsoBad: null } },
+        }),
+      ),
+    PAGE,
+  );
+  assert.ok("answer" in valid);
+  assert.deepEqual(valid.answer.view_state, { seq: 3, values: { [countKey]: "42" } });
+
+  for (const bad of [
+    null,
+    "nope",
+    [],
+    { seq: -1, values: {} },
+    { seq: 1.5, values: {} },
+    { seq: "1", values: {} },
+    { seq: 1, values: null },
+    { seq: 1, values: [] },
+  ]) {
+    const out = await connectRender(async () => Response.json(answer({ view_state: bad })), PAGE);
+    assert.ok("answer" in out);
+    assert.equal(
+      out.answer.view_state,
+      undefined,
+      `malformed view_state dropped: ${JSON.stringify(bad)}`,
+    );
+  }
+});
+
+test("inline-only Stat and Text render seeded /connect view_state with no embedded view", async () => {
+  const countKey = channelStateKey("demo.count");
+  const statusKey = channelStateKey("demo.status");
+  const doc = pageDoc('Count <Stat channel="demo.count" /> (<Text channel="demo.status" />)');
+  let seededClient;
+  try {
+    const { report, document } = await render({
+      token: null,
+      routes: {
+        [CONNECT]: ok(
+          answer({
+            view_state: {
+              seq: 2,
+              values: {
+                [countKey]: "42",
+                [statusKey]: JSON.stringify("Healthy"),
+              },
+            },
+          }),
+        ),
+      },
+      openReader: (options) => {
+        assert.deepEqual(options.answer.view_state, {
+          seq: 2,
+          values: {
+            [countKey]: "42",
+            [statusKey]: JSON.stringify("Healthy"),
+          },
+        });
+        seededClient = new ViewStateClient({ send: () => false, writeAuthority: false });
+        seededClient.seed(options.answer.view_state);
+        return reader(doc, { stateDoc$: seededClient.doc$ });
+      },
+    });
+    assert.equal(report.state, "settled");
+    const rendered = [...document.querySelectorAll(".pages-component-figure")].map((el) => ({
+      component: el.dataset.component,
+      state: el.dataset.state,
+      text: el.textContent,
+    }));
+    assert.deepEqual(rendered, [
+      { component: "Stat", state: "drawn", text: "42" },
+      { component: "Text", state: "drawn", text: "Healthy" },
+    ]);
+  } finally {
+    seededClient?.close();
   }
 });

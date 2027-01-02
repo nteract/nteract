@@ -75,6 +75,29 @@ export type ViewStateClientEffect =
 
 const EMPTY_VALUES: Readonly<Record<string, string>> = Object.freeze({});
 
+/** Validate and normalize a HTTP `/connect` `view_state` snapshot (`{ seq, values }`). */
+export function parseViewStateSnapshot(
+  raw: unknown,
+): { seq: number; values: Record<string, string> } | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const candidate = raw as { seq?: unknown; values?: unknown };
+  if (
+    typeof candidate.seq !== "number" ||
+    !Number.isSafeInteger(candidate.seq) ||
+    candidate.seq < 0 ||
+    !candidate.values ||
+    typeof candidate.values !== "object" ||
+    Array.isArray(candidate.values)
+  ) {
+    return undefined;
+  }
+  const values: Record<string, string> = {};
+  for (const [key, value] of Object.entries(candidate.values)) {
+    if (typeof value === "string") values[key] = value;
+  }
+  return { seq: candidate.seq, values };
+}
+
 export function initialViewStateClientState(options?: {
   writeAuthority?: boolean;
 }): ViewStateClientState {

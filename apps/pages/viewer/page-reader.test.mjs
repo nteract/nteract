@@ -428,3 +428,49 @@ test("an abort as the Page's find resolves starts no lookup after the reader clo
   await new Promise((resolve) => setTimeout(resolve, 20));
   assert.equal(found.length, 1, `nothing looked up after the close: ${found}`);
 });
+
+test("openPageReader forwards valid /api/connect view_state and drops malformed snapshots", async (t) => {
+  const host = await renderHost(t);
+  const key = channelStateKey("demo.region");
+  const baseAnswer = {
+    identity: { principal: "user:kilo:ada" },
+    access: access("viewer"),
+    serverSenderId: "pages-host",
+    documentId: host.documentId,
+    documents: host.documents,
+  };
+  const validReader = await openPageReader({
+    pageId: P1,
+    principal: "user:kilo:ada",
+    href: "http://localhost:9894/",
+    awaitState: true,
+    signal: new AbortController().signal,
+    connect: async () => ({
+      ...baseAnswer,
+      view_state: { seq: 2, values: { [key]: JSON.stringify("North"), bad: 7 } },
+    }),
+  });
+  try {
+    assert.deepEqual(current(validReader.stateDoc$), {
+      format: 1,
+      seq: 2,
+      values: { [key]: JSON.stringify("North") },
+    });
+  } finally {
+    validReader.close();
+  }
+
+  const malformedReader = await openPageReader({
+    pageId: P1,
+    principal: "user:kilo:ada",
+    href: "http://localhost:9894/",
+    awaitState: true,
+    signal: new AbortController().signal,
+    connect: async () => ({ ...baseAnswer, view_state: { seq: -1, values: {} } }),
+  });
+  try {
+    assert.equal(current(malformedReader.stateDoc$), undefined);
+  } finally {
+    malformedReader.close();
+  }
+});
