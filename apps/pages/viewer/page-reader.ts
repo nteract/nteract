@@ -327,6 +327,12 @@ export async function connectPageReader({
       await firstValueFrom(
         race(answer$.pipe(filter((state) => state !== "unknown")), aborted$(signal)),
       );
+    if (awaitState) {
+      // The seed hydrated state synchronously when the host sent a snapshot;
+      // otherwise wait for the socket's first `t: "state"` frame (the host's
+      // join-time snapshot of the Page's persisted values).
+      await viewState.whenReady(signal);
+    }
     signal.throwIfAborted();
     return {
       doc: doc as PageReaderDoc,

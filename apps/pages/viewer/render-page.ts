@@ -179,11 +179,26 @@ export async function connectRender(
     answer.canWrite !== false
   )
     return refused("render_connect_invalid", "The render connect answer isn't this Page's.");
+  const rawViewState = answer.view_state;
+  const view_state =
+    plainObject(rawViewState) &&
+    typeof rawViewState.seq === "number" &&
+    plainObject(rawViewState.values)
+      ? {
+          seq: rawViewState.seq,
+          values: Object.fromEntries(
+            Object.entries(rawViewState.values).filter(
+              (entry): entry is [string, string] => typeof entry[1] === "string",
+            ),
+          ),
+        }
+      : undefined;
   return {
     answer: {
       documentId: answer.documentId,
       serverSenderId: answer.serverSenderId,
       documents: answer.documents,
+      ...(view_state && { view_state }),
     },
   };
 }
