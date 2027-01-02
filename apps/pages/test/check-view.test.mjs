@@ -568,6 +568,51 @@ test("check-view.mjs validates @observablehq/plot stack offsets and warns on fun
     "Plot.textY: dx must be a constant number, not a function.",
     "Plot.textY: dy must be a constant number, not a function.",
   ]);
+
+  // CSV ISO dates coerce to Date objects (matching the Pages frame) and barY/barX warn on raw Dates.
+  const dateCsv = path.join(dir, "dates.csv");
+  writeFileSync(dateCsv, "day,commits\n2026-12-30,8\n2026-12-31,14\n");
+  const badDateBar = path.join(dir, "bad-date-bar.js");
+  writeFileSync(
+    badDateBar,
+    `import * as Plot from "@observablehq/plot";
+export async function render({ el, model }) {
+  const rows = await model.get("metrics").csv();
+  el.replaceChildren(Plot.plot({ marks: [Plot.barY(rows, { x: "day", y: "commits" })] }));
+}
+`,
+  );
+  const badDateRes = await runChecker(checker, [
+    badDateBar,
+    "--data",
+    `metrics=${dateCsv}`,
+    "--json",
+  ]);
+  assert.equal(badDateRes.code, 0, badDateRes.stderr + badDateRes.stdout);
+  assert.match(
+    JSON.parse(badDateRes.stdout).warnings.join("\n"),
+    /Plot\.barY: x contains Date values on a band scale/,
+  );
+
+  const goodDateBar = path.join(dir, "good-date-bar.js");
+  writeFileSync(
+    goodDateBar,
+    `import * as Plot from "@observablehq/plot";
+export async function render({ el, model }) {
+  const rows = await model.get("metrics").csv();
+  const fmt = (d) => (d instanceof Date ? d.toISOString().slice(0, 10) : String(d));
+  el.replaceChildren(Plot.plot({ marks: [Plot.barY(rows, { x: (d) => fmt(d.day), y: "commits" })] }));
+}
+`,
+  );
+  const goodDateRes = await runChecker(checker, [
+    goodDateBar,
+    "--data",
+    `metrics=${dateCsv}`,
+    "--json",
+  ]);
+  assert.equal(goodDateRes.code, 0, goodDateRes.stderr + goodDateRes.stdout);
+  assert.deepEqual(JSON.parse(goodDateRes.stdout).warnings, []);
 });
 
 test("check-view.mjs runs an @nteract/view component with createRender, useData, and useModelState", async (t) => {
