@@ -2074,13 +2074,15 @@ wg-content sup[data-footnote-id]::after {
 .pages-component-figure[data-slot="badge"] {
   display: inline-block;
   text-align: center;
-  vertical-align: -0.14em;
+  vertical-align: 0.1em;
   max-width: min(100%, 24em);
-  padding: 0.08em 0.6em;
+  padding: 0.16em 0.6em;
   font-family: var(--output-ui-font, system-ui, sans-serif);
   font-size: 0.78em;
-  line-height: 1.35;
-  overflow: hidden;
+  line-height: 1.2;
+  /* overflow: clip preserves the inline-block text baseline (overflow: hidden
+     snaps baseline to the bottom border edge) while keeping ellipsis clipping. */
+  overflow: clip;
   text-overflow: ellipsis;
 }
 .pages-component-figure[data-component="Badge"][data-state="waiting"] {
