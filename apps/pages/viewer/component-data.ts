@@ -2,8 +2,15 @@
 // (parquet-columns.ts ColumnSet). Pure: no DOM, no fetching. A component names
 // columns and one equality filter; it never holds an expression.
 import type { ComponentAttrs, PageComponent } from "../model/component-catalog.ts";
+import type { IconColor } from "../model/icon-catalog.ts";
 
-import { plain, inlineText, formatStat } from "../shared/component-values.ts";
+import {
+  badgeValue,
+  formatStat,
+  inlineText,
+  sparklineLabel,
+  sparklinePoints,
+} from "../shared/component-values.ts";
 
 export type ColumnSet = import("@nteract/output-frame").ColumnSet;
 type Column = import("@nteract/output-frame").ColumnSetColumn;
@@ -16,6 +23,12 @@ export type SparklineShape = Readonly<{
 }>;
 export type StatShape = Readonly<{ kind: "stat"; text: string; label: string }>;
 export type TextShape = Readonly<{ kind: "text"; text: string; label: string }>;
+export type BadgeShape = Readonly<{
+  kind: "badge";
+  text: string;
+  label: string;
+  color?: IconColor;
+}>;
 export type MentionShape = Readonly<{
   kind: "mention";
   mentionKind: "user" | "agent";
@@ -25,9 +38,9 @@ export type MentionShape = Readonly<{
   self: boolean;
   resolved: boolean;
 }>;
-export type ComponentShape = SparklineShape | StatShape | TextShape | MentionShape;
+export type ComponentShape = SparklineShape | StatShape | TextShape | BadgeShape | MentionShape;
 
-export { inlineText, formatStat };
+export { badgeValue, formatStat, inlineText, sparklineLabel, sparklinePoints };
 
 /** A component that can't be drawn from this data. `message` is for readers. */
 export class ComponentDataError extends Error {}
@@ -153,14 +166,14 @@ export function componentShape({ name, attrs }: PageComponent, set: ColumnSet): 
   const rows = componentRows(set, attrs);
   const { column: columnName, where } = attrs;
   const subject = where ? `${columnName} where ${where}` : columnName;
-  if (name === "Text") {
+  if (name === "Text" || name === "Badge") {
     const column = columnNamed(set, columnName);
     if (column.type !== "string") throw new ComponentDataError(`${columnName} isn't text.`);
     if (attrs.agg !== "first") rows.reverse();
     for (const row of rows) {
       if (!present(column, row)) continue;
       const text = inlineText(column.values[row]);
-      if (text) return { kind: "text", text, label: text };
+      if (text) return { kind: name === "Badge" ? "badge" : "text", text, label: text };
     }
     throw new ComponentDataError(`No ${subject} text.`);
   }
@@ -180,11 +193,10 @@ export function componentShape({ name, attrs }: PageComponent, set: ColumnSet): 
     return { kind: "stat", text, label: `${text}, ${agg} ${subject}` };
   }
   const type = attrs.type === "bar" ? "bar" : "line";
-  const range = `${plain(aggregate(numbers, "min"))} to ${plain(aggregate(numbers, "max"))}`;
   return {
     kind: "sparkline",
     type,
     points: reduceSteps(values, type),
-    label: `${subject}: ${numbers.length} values, ${range}, latest ${plain(aggregate(numbers, "last"))}`,
+    label: sparklineLabel(subject, values),
   };
 }

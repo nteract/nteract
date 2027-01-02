@@ -194,6 +194,46 @@
   flex-shrink: 0;
 }
 
+/* Shared shadcn Badge semantic tones (Notebook, Elements, Operator, and Pages). */
+[data-slot="badge"][data-tone="muted"] {
+  --badge-tone: var(--muted-foreground);
+  --badge-ink: var(--muted-foreground);
+}
+[data-slot="badge"][data-tone="success"] {
+  --badge-tone: var(--sev-ok);
+  --badge-ink: var(--success, color-mix(in oklab, var(--sev-ok) 68%, var(--foreground)));
+}
+[data-slot="badge"][data-tone="warning"] {
+  --badge-tone: var(--sev-warn);
+  --badge-ink: var(--warning, color-mix(in oklab, var(--sev-warn) 58%, var(--foreground)));
+}
+[data-slot="badge"][data-tone="destructive"] {
+  --badge-tone: var(--sev-error);
+  --badge-ink: color-mix(in oklab, var(--sev-error) 82%, var(--foreground));
+}
+[data-slot="badge"][data-tone="info"] {
+  --badge-tone: var(--sev-info);
+  --badge-ink: color-mix(in oklab, var(--sev-info) 74%, var(--foreground));
+}
+[data-slot="badge"][data-tone="accent"] {
+  --badge-tone: var(--primary);
+  --badge-ink: var(--primary);
+}
+[data-slot="badge"][data-tone] {
+  color: var(--badge-ink);
+  background: color-mix(in oklab, var(--badge-tone) 14%, transparent);
+  border-color: transparent;
+}
+.dark [data-slot="badge"][data-tone],
+[data-theme="dark"] [data-slot="badge"][data-tone] {
+  color: color-mix(in oklab, var(--badge-tone) 84%, var(--foreground));
+  background: color-mix(in oklab, var(--badge-tone) 20%, transparent);
+}
+.dark [data-slot="badge"][data-tone="muted"],
+[data-theme="dark"] [data-slot="badge"][data-tone="muted"] {
+  color: var(--muted-foreground);
+}
+
 /* Ratified Design Law #6 loading skeleton shimmer (shared across Notebook,
    Elements, and Pages). */
 @keyframes skeleton-shimmer {

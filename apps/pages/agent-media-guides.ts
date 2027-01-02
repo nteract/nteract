@@ -896,7 +896,7 @@ Then reference them in Page Markdown: \`Active region: <Text channel="filters.re
 
 ## Interactive controls with FigureControls
 
-Pass \`options\` to \`FigureControls\` for a single underline choice, or pass child controls (\`ToggleGroup\`, \`Switch\`, \`Slider\`) directly inside \`<FigureControls>...</FigureControls>\` to lay out a responsive toolbar above \`<FigurePlot>\`:
+Pass \`options\` to \`FigureControls\` for a single underline choice, or pass child controls (\`ToggleGroup\`, \`Switch\`, \`Slider\`, \`Select\`) directly inside \`<FigureControls>...</FigureControls>\` to lay out a responsive toolbar above \`<FigurePlot>\`. Never hand-style raw \`<button>\` pill or bubble selector rows—use \`FigureControls\`, \`Tabs\`, \`ToggleGroup\`, or \`Select\` from \`@/components/ui/*\`:
 
 \`\`\`js
 import { useState } from "react";

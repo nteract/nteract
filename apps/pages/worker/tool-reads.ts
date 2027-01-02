@@ -26,7 +26,13 @@ import {
   viewStateMetaFromRecord,
   type ViewStateDocShape,
 } from "../shared/view-state.ts";
-import { formatStat, inlineText } from "../shared/component-values.ts";
+import {
+  badgeValue,
+  formatStat,
+  inlineText,
+  sparklineLabel,
+  sparklinePoints,
+} from "../shared/component-values.ts";
 import { validViewId, viewType } from "../shared/views.ts";
 import { presenceFor } from "./read-presence.ts";
 import { fitActiveNodes } from "./active-nodes.ts";
@@ -518,14 +524,24 @@ export async function readTool(
     }
     return {
       display({ name, attrs }) {
-        return bounded(JSON.stringify([name, attrs.channel, attrs.format]), () => {
+        return bounded(JSON.stringify([name, attrs.channel, attrs.format, attrs.color]), () => {
           const raw = channelValue(stateDoc ?? undefined, attrs.channel);
-          const display =
-            name === "Text"
-              ? inlineText(raw)
-              : typeof raw === "number" && Number.isFinite(raw)
-                ? formatStat(raw, attrs.format)
-                : undefined;
+          let display: unknown;
+          if (name === "Text") {
+            display = inlineText(raw);
+          } else if (name === "Badge") {
+            const parsed = badgeValue(raw);
+            display = parsed
+              ? parsed.color && !attrs.color
+                ? { text: parsed.text, color: parsed.color }
+                : parsed.text
+              : undefined;
+          } else if (name === "Sparkline") {
+            const points = sparklinePoints(raw);
+            display = points ? sparklineLabel(attrs.channel, points) : undefined;
+          } else if (typeof raw === "number" && Number.isFinite(raw)) {
+            display = formatStat(raw, attrs.format);
+          }
           return { display: display ?? null };
         });
       },

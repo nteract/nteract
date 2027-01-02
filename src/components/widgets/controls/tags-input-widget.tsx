@@ -75,7 +75,11 @@ export function TagsInputWidget({ modelId, className }: WidgetComponentProps) {
         )}
       >
         {value.map((tag, idx) => (
-          <Badge key={`${tag}-${idx}`} variant="secondary" className="gap-1 pr-1">
+          <Badge
+            key={`${tag}-${idx}`}
+            variant="secondary"
+            className="max-w-full shrink gap-1 whitespace-normal break-words pr-1"
+          >
             {tag}
             {!disabled && (
               <button

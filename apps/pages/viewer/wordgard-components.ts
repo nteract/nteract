@@ -7,6 +7,8 @@
 // viewport, then drawn or unavailable for each version of its source. A newer
 // version replaces the one in flight, and the last drawing stays up until the
 // new one is ready.
+import { badgeVariants } from "@/components/ui/badge";
+import { cn } from "@/lib/utils";
 import { Elt } from "wordgard/doc";
 import { Decoration, Widget } from "wordgard/editor";
 import {
@@ -42,9 +44,14 @@ import type { StateDocStream } from "./wordgard-views.ts";
 import { CSV_MEDIA_TYPE, PARQUET_MEDIA_TYPE } from "../shared/dataset-assets.ts";
 import {
   ComponentDataError,
+  badgeValue,
   componentShape,
   formatStat,
   inlineText,
+  reduceSteps,
+  sparklineLabel,
+  sparklinePoints,
+  type BadgeShape,
   type ColumnSet,
   type ComponentShape,
   type SparklineShape,
@@ -88,6 +95,47 @@ const columns$ = (
     return () => abort.abort();
   });
 
+const isStaticBadge = ({ name, attrs }: PageComponent): boolean =>
+  name === "Badge" && Object.hasOwn(attrs, "text");
+
+function staticBadgeShape(component: PageComponent): BadgeShape | null {
+  if (!isStaticBadge(component) || componentProblem(component)) return null;
+  const text = inlineText(component.attrs.text);
+  return text ? { kind: "badge", text, label: text } : null;
+}
+
+/** Structural comparator for channel values so unrelated channel updates don't
+ * redraw array-backed `<Sparkline channel />` or object-backed `<Badge channel />`. */
+function sameChannelValue(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    if (a.length !== b.length) return false;
+    for (let i = 0; i < a.length; i++) if (!Object.is(a[i], b[i])) return false;
+    return true;
+  }
+  if (
+    a &&
+    b &&
+    typeof a === "object" &&
+    typeof b === "object" &&
+    !Array.isArray(a) &&
+    !Array.isArray(b)
+  ) {
+    const aKeys = Object.keys(a as Record<string, unknown>);
+    const bKeys = Object.keys(b as Record<string, unknown>);
+    if (aKeys.length !== bKeys.length) return false;
+    for (const key of aKeys) {
+      if (
+        !Object.hasOwn(b, key) ||
+        !Object.is((a as Record<string, unknown>)[key], (b as Record<string, unknown>)[key])
+      )
+        return false;
+    }
+    return true;
+  }
+  return false;
+}
+
 /** What `component` shows, now and as its source changes. */
 export function componentView$(
   component: PageComponent,
@@ -113,6 +161,10 @@ export function componentView$(
   if (isMentionComponent(name)) {
     return mentionView$(component, mentions);
   }
+  const staticBadge = staticBadgeShape(component);
+  if (staticBadge) {
+    return of({ state: "drawn", shape: staticBadge });
+  }
   if (Object.hasOwn(attrs, "channel")) {
     const { channel, format } = attrs;
     if (!stateDoc$) return of(unavailable("This preview can't read shared state."));
@@ -120,13 +172,41 @@ export function componentView$(
       take(1),
       switchMap(() => stateDoc$),
       map((doc) => channelValue(doc, channel)),
-      distinctUntilChanged(),
+      distinctUntilChanged(sameChannelValue),
       map((value): ComponentView => {
         if (name === "Text") {
           const text = inlineText(value);
           return text
             ? { state: "drawn", shape: { kind: "text", text, label: text } }
             : unavailable(`No text for channel ${channel}.`);
+        }
+        if (name === "Badge") {
+          const parsed = badgeValue(value);
+          return parsed
+            ? {
+                state: "drawn",
+                shape: {
+                  kind: "badge",
+                  text: parsed.text,
+                  label: parsed.text,
+                  ...(parsed.color && { color: parsed.color }),
+                },
+              }
+            : unavailable(`No badge text for channel ${channel}.`);
+        }
+        if (name === "Sparkline") {
+          const points = sparklinePoints(value);
+          if (!points) return unavailable(`No numeric series for channel ${channel}.`);
+          const type = attrs.type === "bar" ? "bar" : "line";
+          return {
+            state: "drawn",
+            shape: {
+              kind: "sparkline",
+              type,
+              points: reduceSteps(points, type),
+              label: sparklineLabel(channel, points),
+            },
+          };
         }
         if (typeof value !== "number" || !Number.isFinite(value))
           return unavailable(`No numeric value for channel ${channel}.`);
@@ -220,6 +300,19 @@ export function sparklineSvg({ type, points }: SparklineShape): SVGSVGElement {
     open = true;
     last = index;
   });
+  if (low < 0 && high > 0) {
+    const zeroY = round(y(0));
+    add("line", {
+      x1: INSET,
+      x2: WIDTH - INSET,
+      y1: zeroY,
+      y2: zeroY,
+      stroke: "currentColor",
+      "stroke-opacity": 0.28,
+      "stroke-dasharray": "2 2",
+      "stroke-width": 0.9,
+    });
+  }
   add("path", {
     d: path,
     fill: "none",
@@ -242,6 +335,9 @@ export function sparklineSvg({ type, points }: SparklineShape): SVGSVGElement {
 export function drawComponent(dom: HTMLElement, component: PageComponent, view: ComponentView) {
   dom.dataset.state = view.state;
   dom.dataset.component = component.name;
+  dom.className = "pages-component-figure";
+  delete dom.dataset.slot;
+  delete dom.dataset.tone;
   delete dom.dataset.mention;
   delete dom.dataset.self;
   delete dom.dataset.resolved;
@@ -257,10 +353,17 @@ export function drawComponent(dom: HTMLElement, component: PageComponent, view: 
     return;
   }
   const label = view.state === "drawn" ? view.shape.label : view.message;
-  if (view.state === "drawn" && view.shape.kind === "text") {
+  if (view.state === "drawn" && (view.shape.kind === "text" || view.shape.kind === "badge")) {
     dom.removeAttribute("role");
     dom.removeAttribute("aria-label");
     dom.removeAttribute("title");
+    if (view.shape.kind === "badge") {
+      const tone = component.attrs.color ?? view.shape.color;
+      dom.dataset.slot = "badge";
+      dom.className = cn("pages-component-figure", badgeVariants({ variant: "secondary" }));
+      if (tone) dom.dataset.tone = tone;
+      dom.title = view.shape.text;
+    }
   } else {
     dom.setAttribute("role", "img");
     dom.setAttribute("aria-label", label);
@@ -350,6 +453,8 @@ function textForComponentParam(
   if (isMentionComponent(component.name)) {
     return componentShapeClipboardText(buildMentionShape(component, mentions));
   }
+  const staticBadge = staticBadgeShape(component);
+  if (staticBadge) return componentShapeClipboardText(staticBadge);
   const view = drawn.viewFor(formatComponentParam(component));
   if (view) return componentViewClipboardText(view);
   if (Object.hasOwn(component.attrs, "channel")) return stateDoc$ ? "" : "–";
@@ -382,12 +487,15 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
     dom.className = "pages-component-figure";
     const component = parseComponentParam(param);
     if (component) {
+      const staticBadge = staticBadgeShape(component);
       drawComponent(
         dom,
         component,
         isMentionComponent(component.name)
           ? { state: "drawn", shape: buildMentionShape(component, mentions) }
-          : { state: "waiting" },
+          : staticBadge
+            ? { state: "drawn", shape: staticBadge }
+            : { state: "waiting" },
       );
     }
     return dom;
@@ -407,7 +515,7 @@ const componentWidget: Widget.Type<WidgetValue> = Widget.define({
         stateDoc$,
         mentions,
         near$:
-          eager || alreadyDrawn || isMentionComponent(component.name)
+          eager || alreadyDrawn || isMentionComponent(component.name) || isStaticBadge(component)
             ? of(true)
             : near$(dom, observeNearViewport),
       }).subscribe((view) => {

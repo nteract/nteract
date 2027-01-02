@@ -36,8 +36,14 @@ and one shadcn primitive library (`src/components/ui/*`, aliased as
 Follow the ratified **Design Law** in `src/components/ui/AGENTS.md`:
 
 - **Radius:** controls and menus use `rounded-md` (`--radius-md`); dialogs use
-  `rounded-lg` (`--radius-lg`); circles only for dots, avatars, and thumbs. No
-  `rounded-xl`/`rounded-2xl` on shared controls or banners.
+  `rounded-lg` (`--radius-lg`); `rounded-full` is for dots, avatars, thumbs, and
+  status `Badge` (`@/components/ui/badge`, `data-tone` semantic tints). Banners
+  and choice buttons are not pills; no `rounded-xl`/`rounded-2xl` on shared
+  controls or banners.
+- **Control primitives:** never hand-style raw `<button>` pill/bubble selector
+  rows. Use `FigureControls` (underline default for named figure/scenario
+  choices), `Tabs`, `ToggleGroup`, `Select`, and `Badge` (`badgeVariants`) from
+  `@/components/ui/*`.
 - **Focus:** `focus-visible:ring-1 ring-ring` with no offset on shared Tailwind
   primitives (Pages' plain-CSS `@layer base` uses the matching
   `outline: 1px solid var(--ring); outline-offset: 0`).

@@ -497,7 +497,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   "invalid-component": {
     name: "A component with a missing, unknown or invalid attribute",
     advice:
-      'Use <Sparkline source="runs" column="pass" />, <Stat source="runs" column="pass" agg="mean" />, <Stat channel="demo.count" />, <Text channel="demo.team" />, <User id="user:..." />, or <Agent slug="laptop" owner="user:..." />. To write literal text, escape < as \\<.',
+      'Use <Sparkline source="runs" column="pass" />, <Sparkline channel="demo.series" />, <Stat source="runs" column="pass" agg="mean" />, <Stat channel="demo.count" />, <Text channel="demo.team" />, <Badge text="Beta" color="info" />, <Badge channel="demo.status" />, <User id="user:..." />, or <Agent slug="laptop" owner="user:..." />. To write literal text, escape < as \\<.',
   },
   "empty-link": {
     name: "A link with no text",
@@ -516,7 +516,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Sparkline channel="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <Badge text="..." color="..." />, <Badge channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

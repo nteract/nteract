@@ -146,8 +146,11 @@ to load the renderer packages’ JavaScript entry points.
   layering utility classes onto a legacy unlayered class selector.
 - **Design Law**: Pages chrome follows the ratified Design Law in
   [src/components/ui/AGENTS.md](../../src/components/ui/AGENTS.md#design-law-ratified-2026-07-07)
-  (`rounded-md` controls/menus, `rounded-lg` dialogs, `1px` `--ring` focus with
-  no offset, and skeleton-first loading). Optional build updates render as a
+  (`rounded-md` controls/menus, `rounded-lg` dialogs, `rounded-full` status
+  `Badge` via `@/components/ui/badge` + `data-tone`, `1px` `--ring` focus with
+  no offset, skeleton-first loading, and shipped `FigureControls`/`Tabs`/
+  `ToggleGroup`/`Select` primitives instead of hand-styled `<button>` bubble
+  selectors). Optional build updates render as a
   compact `.build-update-action` button in `.header-actions` (icon + dot on
   phone widths) with zero vertical shift, escalating to a strip only if reload
   blocks on unsaved edits or the protocol floor rises. Blocking page-level

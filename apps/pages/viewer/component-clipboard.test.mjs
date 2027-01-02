@@ -847,3 +847,44 @@ test("non-canonical component param strings resolve through the same canonical k
       editor.dom.remove();
     }
   }));
+
+test("copying static Badge, channel Badge, and channel Sparkline emits drawn text and labels in plain and HTML", () =>
+  withDom(async () => {
+    const stateDoc$ = new BehaviorSubject({
+      values: {
+        [channelStateKey("demo.status")]: JSON.stringify({
+          text: "Healthy",
+          color: "success",
+        }),
+        [channelStateKey("demo.curve")]: JSON.stringify([10, -5, 25]),
+      },
+    });
+    const doc = schema.doc([
+      Paragraph.create([
+        InlineComponent.of(
+          formatComponentParam({ name: "Badge", attrs: { text: "Beta", color: "info" } }),
+        ),
+        Leaf.text(" "),
+        InlineComponent.of(
+          formatComponentParam({ name: "Badge", attrs: { channel: "demo.status" } }),
+        ),
+        Leaf.text(" "),
+        InlineComponent.of(
+          formatComponentParam({ name: "Sparkline", attrs: { channel: "demo.curve" } }),
+        ),
+      ]),
+    ]);
+    const editor = createEditor(doc, [wordgardComponents({ stateDoc$, eager: true })]);
+    try {
+      selectAllText(editor);
+      const copied = triggerClipboard(editor, "copy");
+      assert.equal(copied.plain, "Beta Healthy demo.curve: 3 values, -5 to 25, latest 25");
+      const parsed = new DOMParser().parseFromString(copied.html, "text/html");
+      const spans = [...parsed.body.querySelectorAll("span[data-pages-component]")].map(
+        (el) => el.textContent,
+      );
+      assert.deepEqual(spans, ["Beta", "Healthy", "demo.curve: 3 values, -5 to 25, latest 25"]);
+    } finally {
+      editor.dom.remove();
+    }
+  }));

@@ -90,6 +90,37 @@ test("node projection reads live components separately from editable Markdown", 
   assert.equal((await project(live, { projection: "nodes" })).status, 400);
 });
 
+test("annotated reads project live Sparkline channel and Badge channel values", async (t) => {
+  const { doc, comments, revisions } = fixture(
+    t,
+    'Keep trend <Sparkline channel="runway.curve" /> — <Badge channel="runway.status" /> (<Badge channel="runway.status" color="success" />)',
+  );
+  const res = await readTool(
+    doc,
+    "read_page",
+    { projection: "annotated" },
+    {
+      commentsDoc: comments,
+      revisions,
+      stateDoc: {
+        seq: 2,
+        values: {
+          "channel/runway.curve/1": JSON.stringify([200, 150, -25, 100]),
+          "channel/runway.status/1": JSON.stringify({
+            text: "Runs out in mo 7",
+            color: "destructive",
+          }),
+        },
+      },
+    },
+  );
+  assert.equal(res.status, 200);
+  assert.equal(
+    res.body.nodes[0].annotated_markdown,
+    'Keep trend <Sparkline channel="runway.curve" /><!-- display: "runway.curve: 4 values, -25 to 200, latest 100" --> — <Badge channel="runway.status" /><!-- display: {"text":"Runs out in mo 7","color":"destructive"} --> (<Badge channel="runway.status" color="success" /><!-- display: "Runs out in mo 7" -->)',
+  );
+});
+
 test("annotated reads place safe observations next to bindings and leave authoring Markdown alone", async (t) => {
   const tag = '<Stat channel="perf.drop" format="percent" />';
   const label = '<Text channel="perf.metric" />';
