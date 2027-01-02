@@ -383,12 +383,19 @@ function stubModule(specifier) {
       "    const opts = args.length >= 2 ? args[1] : args[0];",
       '    if (data && typeof data[Symbol.iterator] === "function" && opts && typeof opts === "object" && !Array.isArray(opts)) {',
       "      const channel = opts[axis];",
-      "      let checked = 0;",
+      "      let idx = 0;",
       "      for (const row of data) {",
-      "        if (++checked > 25) break;",
-      '        const val = typeof channel === "function" ? channel(row) : typeof channel === "string" && row && typeof row === "object" ? row[channel] : undefined;',
+      "        if (idx >= 25) break;",
+      "        let val;",
+      "        try {",
+      '          val = typeof channel === "function" ? channel(row, idx) : typeof channel === "string" && row && typeof row === "object" ? row[channel] : undefined;',
+      "        } catch {",
+      "          idx++;",
+      "          continue;",
+      "        }",
+      "        idx++;",
       "        if (val instanceof Date) {",
-      '          _warnPlot("Plot." + name + ": " + axis + " contains Date values on a band scale (renders long local-TZ strings and shifts UTC dates). Format as YYYY-MM-DD strings (d instanceof Date ? d.toISOString().slice(0, 10) : String(d)) or use Plot.rectY/rectX with a utc scale.");',
+      '          _warnPlot("Plot." + name + ": " + axis + " contains Date values on a band scale. Format as YYYY-MM-DD strings (d instanceof Date ? d.toISOString().slice(0, 10) : String(d)) or use Plot.rectY/rectX with an interval and utc scale.");',
       "          break;",
       "        }",
       "      }",
@@ -992,9 +999,17 @@ function parseCsvRows(text) {
       const n = Number(raw);
       if (Number.isFinite(n)) return n;
     }
-    if (/^\\d{4}-\\d{2}-\\d{2}(?:[T ]\\d{2}:\\d{2}(?::\\d{2}(?:\\.\\d+)?)?(?:Z|[+-]\\d{2}:?\\d{2})?)?$/.test(raw)) {
-      const d = new Date(raw);
-      if (!Number.isNaN(d.getTime())) return d;
+    const iso = /^(\\d{4})-(\\d{2})-(\\d{2})(?:T(\\d{2}):(\\d{2})(?::(\\d{2})(?:\\.\\d+)?)?(Z|[+-]\\d{2}:?\\d{2})?)?$/.exec(raw);
+    if (iso) {
+      const y = Number(iso[1]), m = Number(iso[2]), day = Number(iso[3]);
+      const normalized = iso[4] !== undefined && !iso[7] ? raw + "Z" : raw;
+      const d = new Date(normalized);
+      if (
+        !Number.isNaN(d.getTime()) &&
+        (iso[7] || (d.getUTCFullYear() === y && d.getUTCMonth() + 1 === m && d.getUTCDate() === day))
+      ) {
+        return d;
+      }
     }
     return raw;
   };

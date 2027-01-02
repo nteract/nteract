@@ -613,6 +613,45 @@ export async function render({ el, model }) {
   ]);
   assert.equal(goodDateRes.code, 0, goodDateRes.stderr + goodDateRes.stdout);
   assert.deepEqual(JSON.parse(goodDateRes.stdout).warnings, []);
+
+  // Invalid calendar dates (2026-02-31) stay strings, zone-less timestamps parse as UTC,
+  // and throwing/indexed accessors do not break check-view.
+  const edgeCsv = path.join(dir, "edge-dates.csv");
+  writeFileSync(edgeCsv, "day,commits\n2026-02-31,8\n2026-12-31T12:00,14\n");
+  const edgeDateBar = path.join(dir, "edge-date-bar.js");
+  writeFileSync(
+    edgeDateBar,
+    `import * as Plot from "@observablehq/plot";
+export async function render({ el, model }) {
+  const rows = await model.get("metrics").csv();
+  if (typeof rows[0].day !== "string") throw new Error("2026-02-31 must stay string");
+  if (!(rows[1].day instanceof Date) || rows[1].day.toISOString() !== "2026-12-31T12:00:00.000Z") {
+    throw new Error("zone-less ISO timestamp must parse as UTC");
+  }
+  el.replaceChildren(
+    Plot.plot({
+      marks: [
+        Plot.barY([null, ...rows], {
+          x: (_, i) => {
+            if (i === 0) throw new Error("skip");
+            return "ok";
+          },
+          y: "commits",
+        }),
+      ],
+    }),
+  );
+}
+`,
+  );
+  const edgeRes = await runChecker(checker, [
+    edgeDateBar,
+    "--data",
+    `metrics=${edgeCsv}`,
+    "--json",
+  ]);
+  assert.equal(edgeRes.code, 0, edgeRes.stderr + edgeRes.stdout);
+  assert.deepEqual(JSON.parse(edgeRes.stdout).warnings, []);
 });
 
 test("check-view.mjs runs an @nteract/view component with createRender, useData, and useModelState", async (t) => {
