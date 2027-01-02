@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { starterParts } from "../shared/starter-content.ts";
-import { starterIds } from "../shared/starter-pages.ts";
+import { defaultStarterIds, starterIds } from "../shared/starter-pages.ts";
 import { STARTER_ASSETS, STARTER_ASSET_PATH } from "../shared/starter-parts.ts";
 import { starterAssetBytes, starterAssetResponse } from "./starter-assets.ts";
 import {
@@ -28,7 +28,8 @@ test("the offers keep a deployment's text from callers without a session", () =>
 
 test("a starter that stores assets is offered only with the asset bucket", () => {
   const ids = (env) => starterOffers(env, true).map((offer) => offer.id);
-  assert.deepEqual(ids({ PAGES_ASSETS: {} }), starterIds);
+  assert.deepEqual(ids({ PAGES_ASSETS: {} }), defaultStarterIds);
+  assert.deepEqual(ids({ PAGES_ASSETS: {}, PAGES_STARTERS: "trip,weekly" }), ["trip", "weekly"]);
   assert.deepEqual(ids({}), ["decision", "research", "meeting", "explainer"]);
   // A deployment's Markdown replaces the pictures, so that copy stores nothing.
   assert.deepEqual(ids({ PAGES_STARTERS: "trip,weekly", PAGES_STARTER_TRIP_MARKDOWN: "Ours" }), [
