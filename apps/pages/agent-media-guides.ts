@@ -577,6 +577,47 @@ function Distribution() {
   );
 }
 export default { render: createRender(Distribution) };
+\`\`\`
+
+## Before-and-after comparison SVG with D3
+
+Direct-labeled horizontal comparison bars let readers verify every claim without hovering. Pair \`var(--muted-foreground)\` for the baseline with \`var(--figure-accent)\` for the updated run and \`var(--foreground)\` + \`var(--output-ui-font)\` for legible labels in both themes.
+
+\`\`\`js
+import { createRender } from "@nteract/view";
+import { max, scaleLinear } from "d3";
+import { Figure, FigureHeader } from "@/components/ui/figure";
+
+const stages = [
+  { name: "Cold start", before: 420, after: 180 },
+  { name: "Query", before: 290, after: 165 },
+  { name: "Render", before: 140, after: 95 },
+];
+function BeforeAfter() {
+  const w = 520, left = 88, row = 42, h = stages.length * row + 24;
+  const x = scaleLinear([0, max(stages, (d) => Math.max(d.before, d.after)) || 1], [left, w - 68]);
+  return (
+    <Figure>
+      <FigureHeader title="Stage p95 latency" meta="ms · Before vs. after" />
+      <svg viewBox={"0 0 " + w + " " + h} style={{ width: "100%", fontFamily: "var(--output-ui-font)" }} fontSize="12">
+        {stages.map((d, i) => {
+          const y = 8 + i * row;
+          const pct = Math.round(((d.after - d.before) / d.before) * 100);
+          return (
+            <g key={d.name} transform={"translate(0," + y + ")"}>
+              <text x={left - 8} y={16} textAnchor="end" fill="var(--foreground)">{d.name}</text>
+              <rect x={left} y={0} width={x(d.before) - left} height={11} rx={2} fill="var(--muted-foreground)" opacity={0.45} />
+              <text x={x(d.before) + 6} y={9} fill="var(--muted-foreground)">{d.before} ms</text>
+              <rect x={left} y={14} width={x(d.after) - left} height={11} rx={2} fill="var(--figure-accent)" />
+              <text x={x(d.after) + 6} y={23} fill="var(--foreground)" fontWeight="600">{d.after} ms ({pct}%)</text>
+            </g>
+          );
+        })}
+      </svg>
+    </Figure>
+  );
+}
+export default { render: createRender(BeforeAfter) };
 \`\`\``;
 }
 
@@ -790,6 +831,111 @@ export async function render({ model, el, signal }) {
 A newer file ends reads of the old one, so ignore a stale read's error. An uncaught error stops the view and shows its message.
 
 \`model.get(name)\` is a file: await \`.parquet()\`, \`.csv()\`, \`.json()\`, \`.text()\` or \`.arrayBuffer()\`. \`.csv()\` gives row objects; \`.parquet()\` gives a table that Plot takes directly, with \`toArray()\` for rows. Dates are Date objects, missing values are null, and 64-bit integers past ±(2^53 − 1) make a BigInt column. A table holds up to 250,000 rows and 256 columns. Whole-file reads are at most 5 MiB each and 32 MiB per view; \`.slice(start, end).arrayBuffer()\` reads only those bytes. Prefer Parquet over CSV, whose types are inferred (${link(origin, "/llms/assets-and-sources.txt", "formats and uploads")}). For an existing widget, \`stylesheet\`, \`as: "bytes"\` or child \`models\`, see ${link(origin, "/llms/anywidget.txt", "Anywidget")}.
+
+## Shared channels driving live prose
+
+Drive inline \`<Text channel="..." />\` and \`<Stat channel="..." />\` figures in the surrounding Page from a real interactive chart or figure (avoid standalone control-only iframes). Always pass the local alias from \`persistence\` to \`useChannel("<alias>")\`, not the dotted global channel name:
+
+\`\`\`js
+import { createRender, useChannel, useModel } from "@nteract/view";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureControls, FigureHeader, FigurePlot } from "@/components/ui/figure";
+
+const REGIONS = [
+  { region: "North", total: 16800, delta: 0.18 },
+  { region: "South", total: 11200, delta: 0.14 },
+  { region: "West", total: 21500, delta: 0.17 },
+];
+function RegionFigure() {
+  const model = useModel();
+  const [region] = useChannel("region");
+  const active = REGIONS.find((r) => r.region === region)?.region ?? "North";
+  const choose = (next) => {
+    const row = REGIONS.find((r) => r.region === next);
+    if (!row) return;
+    model.set("region", row.region);
+    model.set("total", row.total);
+    model.set("delta", row.delta);
+    model.save_changes();
+  };
+  return (
+    <Figure>
+      <FigureHeader title="Regional volume" meta={"Selected: " + active} />
+      <FigureControls label="Region" options={REGIONS.map((r) => r.region)} value={active} onValueChange={choose} />
+      <FigurePlot draw={(width) => Plot.plot({
+        width, height: 150, marginLeft: 56, x: { grid: true, label: "Visits" }, y: { label: null },
+        marks: [Plot.barX(REGIONS, { y: "region", x: "total", fill: (d) => d.region === active ? "var(--figure-accent)" : "var(--figure-muted)", tip: true })],
+      })} />
+    </Figure>
+  );
+}
+export default { render: createRender(RegionFigure) };
+\`\`\`
+
+Every key in \`persistence\` must have a matching default in \`state\` on \`set_view\`:
+${edit("save-region-picker", [
+  {
+    op: "set_view",
+    view_id: "region-picker",
+    module: { source_id: "region-picker-js" },
+    state: { region: "North", total: 16800, delta: 0.18 },
+    persistence: {
+      region: { scope: "channel", name: "filters.region", type: "string" },
+      total: { scope: "channel", name: "summary.total", type: "number" },
+      delta: { scope: "channel", name: "summary.delta", type: "number" },
+    },
+  },
+])}
+Because channels start unset until written, initialize all linked channels in one state-only \`edit_page\` call so inline prose renders values immediately instead of dashes:
+${edit("init-region-channels", [
+  { op: "set_view_state", channel: "filters.region", patch: { value: "North" } },
+  { op: "set_view_state", channel: "summary.total", patch: { value: 16800 } },
+  { op: "set_view_state", channel: "summary.delta", patch: { value: 0.18 } },
+])}
+Then reference them in Page Markdown: \`Active region: <Text channel="filters.region" weight="bold" /> with <Stat channel="summary.total" format="compact" weight="bold" /> visits (<Stat channel="summary.delta" format="percent" /> YoY).\`.
+
+## Interactive controls with FigureControls
+
+Pass \`options\` to \`FigureControls\` for a single underline choice, or pass child controls (\`ToggleGroup\`, \`Switch\`, \`Slider\`) directly inside \`<FigureControls>...</FigureControls>\` to lay out a responsive toolbar above \`<FigurePlot>\`:
+
+\`\`\`js
+import { useState } from "react";
+import { createRender, useData } from "@nteract/view";
+import * as Plot from "@observablehq/plot";
+import { Figure, FigureControls, FigureHeader, FigurePlot } from "@/components/ui/figure";
+import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+
+function Explorer() {
+  const rows = useData("results") ?? [];
+  const [metric, setMetric] = useState("score");
+  const [tier, setTier] = useState("all");
+  const [showBaseline, setShowBaseline] = useState(true);
+  const shown = rows.filter((r) => (tier === "all" || r.tier === tier) && (showBaseline || !r.baseline));
+  return (
+    <Figure>
+      <FigureHeader title="Run explorer" meta={shown.length + " runs"} />
+      <FigureControls label="Metric" options={[{ value: "score", label: "Score" }, { value: "latency", label: "Latency (ms)" }]} value={metric} onValueChange={setMetric} />
+      <FigureControls>
+        <ToggleGroup type="single" size="sm" variant="outline" aria-label="Tier" value={tier} onValueChange={(v) => v && setTier(v)}>
+          <ToggleGroupItem value="all">All</ToggleGroupItem>
+          <ToggleGroupItem value="prod">Prod</ToggleGroupItem>
+        </ToggleGroup>
+        <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+          <Switch id="baseline" checked={showBaseline} onCheckedChange={setShowBaseline} />
+          <Label htmlFor="baseline">Include baseline</Label>
+        </div>
+      </FigureControls>
+      <FigurePlot draw={(width) => Plot.plot({
+        width, height: 180, marginLeft: 84, color: { type: "identity" }, x: { grid: true, label: null }, y: { label: null },
+        marks: [Plot.barX(shown, { y: "run", x: metric, fill: (d) => (d.baseline ? "var(--figure-muted)" : "var(--figure-accent)"), tip: true })],
+      })} />
+    </Figure>
+  );
+}
+export default { render: createRender(Explorer) };
+\`\`\`
 
 ## Choose a charting library
 

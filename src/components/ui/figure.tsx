@@ -40,22 +40,38 @@ export function FigureHeader({
   );
 }
 
-/** A controlled single choice. Re-selecting the active option keeps it selected. */
-export function FigureControls({
-  label,
-  options,
-  value,
-  onValueChange,
-  variant = "underline",
-  className,
-}: {
+type FigureControlsOptionsProps = {
   label: string;
   options: readonly (string | { value: string; label: string })[];
   value: string;
   onValueChange: (value: string) => void;
   variant?: "underline" | "filled";
   className?: string;
-}) {
+  children?: never;
+};
+
+type FigureControlsSlotProps = ComponentProps<"div"> & {
+  options?: undefined;
+};
+
+/**
+ * Controlled single choice (when `options` is passed) or a responsive flex-wrap
+ * toolbar slot for composing multiple controls (when `children` is passed).
+ */
+export function FigureControls(props: FigureControlsOptionsProps | FigureControlsSlotProps) {
+  if (props.options == null) {
+    const { className, children, ...rest } = props;
+    return (
+      <div
+        data-slot="figure-controls"
+        className={cn("flex flex-wrap items-center gap-x-4 gap-y-2", className)}
+        {...rest}
+      >
+        {children}
+      </div>
+    );
+  }
+  const { label, options, value, onValueChange, variant = "underline", className } = props;
   const filled = variant === "filled";
   return (
     <ToggleGroup

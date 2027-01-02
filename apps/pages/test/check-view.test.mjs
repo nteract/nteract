@@ -728,19 +728,28 @@ test("check-view.mjs runs an @nteract/view component with createRender, useData,
     "metrics.csv",
     "label,value\nAlpha,42\nBeta,18\nLoss,-4\nBlank,\nBad,notanumber\n",
   );
+  const explorer = csv(
+    "explorer.csv",
+    "run,score,latency,tier,baseline\nBase,0.72,180,prod,true\nCand,0.88,120,prod,false\n",
+  );
   const inputs = [
-    ["results", csv("results.csv", "cost,score,active\n1,0.4,true\n2,0.9,false\n")],
-    ["activity", parquet],
-    ["metrics", metrics], // JSX
-    ["metrics", metrics], // D3 data join
+    [
+      ["--data", `results=${csv("results.csv", "cost,score,active\n1,0.4,true\n2,0.9,false\n")}`],
+      "results",
+    ],
+    [["--data", `activity=${parquet}`], "activity"],
+    [[], "region-figure"],
+    [["--data", `results=${explorer}`], "explorer"],
+    [["--data", `metrics=${metrics}`], "metrics-jsx"],
+    [["--data", `metrics=${metrics}`], "metrics-d3"],
   ];
   assert.equal(examples.length, inputs.length);
-  for (const [i, [alias, file]] of inputs.entries()) {
+  for (const [i, [flags, label]] of inputs.entries()) {
     const entry = path.join(dir, `guide-${i}.js`);
     writeFileSync(entry, examples[i][1]);
-    const res = await runChecker(checker, [entry, "--data", `${alias}=${file}`, "--json"]);
-    assert.equal(res.code, 0, `${alias} failed: ${res.stderr}${res.stdout}`);
-    assert.deepEqual(JSON.parse(res.stdout).warnings, [], alias);
+    const res = await runChecker(checker, [entry, ...flags, "--json"]);
+    assert.equal(res.code, 0, `${label} failed: ${res.stderr}${res.stdout}`);
+    assert.deepEqual(JSON.parse(res.stdout).warnings, [], label);
   }
 });
 
