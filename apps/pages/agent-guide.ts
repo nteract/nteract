@@ -913,7 +913,7 @@ Total volume reached <Stat source="runs" column="requests" agg="sum" format="com
 Active region <Text channel="filters.region" weight="bold" /> holds p95 latency at <Stat channel="summary.p95" format="number" weight="bold" /> ms (<span data-text-color="green">-38%</span> vs. baseline).
 \`\`\`
 
-Keep units like \`ms\` in adjacent prose outside \`<Stat />\`, and use \`weight="bold"\` on \`<Stat />\` and \`<Text />\` rather than wrapping them in \`**…**\` for backwards compatibility.
+Keep units like \`ms\` in adjacent prose outside \`<Stat />\`, place \`<Icon />\` after the heading hashes (\`## <Icon name="..." /> Title\`, never before \`##\`), and use \`weight="bold"\` on \`<Stat />\` and \`<Text />\` rather than wrapping them in \`**…**\` for backwards compatibility.
 ${relatedGuides(origin, ["/llms/editing.txt", "/llms/reading.txt", "/llms/images-and-datasets.txt"])}`;
 }
 
