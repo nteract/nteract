@@ -511,12 +511,92 @@ class State {
               (mark) => inSet(mark, next.marks) && (!next.isText || /\S/.test(next.text)),
             )
           : [];
+      const markSpan = (mark: SerialMark) => {
+        let end = index + 1;
+        while (end < items.length && inSet(mark, items[end].marks)) end++;
+        return end - index;
+      };
+      // In CommonMark, closing `*`/`**` between punctuation and a non-space,
+      // non-punctuation character is not right-flanking (e.g. `~~**Note:**text~~`
+      // or `~~**注意：**文字~~`). Keep such a mark outside longer-lived siblings so
+      // its closing delimiter sits next to the sibling's delimiter punctuation.
+      const cannotCloseInline = (mark: SerialMark, span: number) => {
+        if (mark.name !== "em" && mark.name !== "strong") return false;
+        const end = index + span;
+        if (end >= items.length) return false;
+        const last = items[end - 1];
+        const after = items[end];
+        return (
+          Boolean(last?.isText && last.text.length > 0 && /[\p{P}\p{S}]$/u.test(last.text)) &&
+          Boolean(after?.isText && after.text.length > 0 && /^[^\s\p{P}\p{S}]/u.test(after.text))
+        );
+      };
+      const orderMarks = (raw: SerialMark[]) => {
+        let ordered = raw;
+        const inner = ordered.length ? (ordered.at(-1) ?? null) : null;
+        const noEsc = inner !== null && MARKS[inner.name].escape === false;
+        const len = ordered.length - (noEsc ? 1 : 0);
+        // Reorder mixable marks (em, strong, strike, link) so marks already in
+        // `active` stay in their active order.
+        outer: for (let i = 0; i < len; i++) {
+          const mark = ordered[i];
+          if (!MARKS[mark.name].mixable) break;
+          for (let j = 0; j < active.length; j++) {
+            const other = active[j];
+            if (!MARKS[other.name].mixable) break;
+            if (markEq(mark, other)) {
+              if (i > j)
+                ordered = ordered
+                  .slice(0, j)
+                  .concat(mark)
+                  .concat(ordered.slice(j, i))
+                  .concat(ordered.slice(i + 1));
+              else if (j > i)
+                ordered = ordered
+                  .slice(0, i)
+                  .concat(ordered.slice(i + 1, j))
+                  .concat(mark)
+                  .concat(ordered.slice(j));
+              continue outer;
+            }
+          }
+        }
+        let keep = 0;
+        while (keep < Math.min(active.length, len) && markEq(ordered[keep], active[keep])) ++keep;
+        // Among newly opening mixable marks, open longer-lived marks outside
+        // shorter-lived ones so a continuing outer mark stays open when an
+        // inner mark closes (e.g. `***old* price**`, `~~**old** price~~`),
+        // unless the shorter mark's closing `*`/`**` would fail right-flanking.
+        let runStart = keep;
+        while (runStart < len) {
+          if (!MARKS[ordered[runStart].name].mixable) {
+            runStart++;
+            continue;
+          }
+          let runEnd = runStart + 1;
+          while (runEnd < len && MARKS[ordered[runEnd].name].mixable) runEnd++;
+          if (runEnd - runStart > 1) {
+            const rank = (mark: SerialMark) => {
+              const span = markSpan(mark);
+              return cannotCloseInline(mark, span) ? Number.POSITIVE_INFINITY : span;
+            };
+            const sorted = ordered.slice(runStart, runEnd).sort((a, b) => rank(b) - rank(a));
+            ordered = ordered.slice(0, runStart).concat(sorted).concat(ordered.slice(runEnd));
+          }
+          runStart = runEnd;
+        }
+        return { ordered, inner, noEsc, len, keep };
+      };
+      let plan = orderMarks(marks);
+      const kept = active.slice(0, plan.keep);
       let leading = trailing;
       trailing = "";
-      // Whitespace at a mark's edge moves outside it.
+      // Whitespace at a mark's edge moves outside it. Check against `kept`
+      // (not `active`) so a mark that must close and reopen around a crossing
+      // mark still expels leading whitespace before its reopening delimiter.
       if (
         node?.isText &&
-        marks.some((mark) => MARKS[mark.name].expelEnclosingWhitespace && !inSet(mark, active))
+        marks.some((mark) => MARKS[mark.name].expelEnclosingWhitespace && !inSet(mark, kept))
       ) {
         const leadExec = /^(\s*)(.*)$/m.exec(node.text);
         if (leadExec) {
@@ -524,7 +604,10 @@ class State {
           if (lead) {
             leading += lead;
             node = rest ? withText(node, rest) : null;
-            if (!node) marks = active;
+            if (!node) {
+              marks = kept;
+              plan = orderMarks(marks);
+            }
           }
         }
       }
@@ -541,40 +624,15 @@ class State {
           if (trail) {
             trailing = trail;
             node = rest ? withText(node, rest) : null;
-            if (!node) marks = active;
+            if (!node) {
+              marks = kept;
+              plan = orderMarks(marks);
+            }
           }
         }
       }
-      const inner = marks.length ? (marks.at(-1) ?? null) : null;
-      const noEsc = inner !== null && MARKS[inner.name].escape === false;
-      const len = marks.length - (noEsc ? 1 : 0);
-      // Reorder mixable marks (em, strong, strike, link) so the node's marks
-      // open in the order they are already active.
-      outer: for (let i = 0; i < len; i++) {
-        const mark = marks[i];
-        if (!MARKS[mark.name].mixable) break;
-        for (let j = 0; j < active.length; j++) {
-          const other = active[j];
-          if (!MARKS[other.name].mixable) break;
-          if (markEq(mark, other)) {
-            if (i > j)
-              marks = marks
-                .slice(0, j)
-                .concat(mark)
-                .concat(marks.slice(j, i))
-                .concat(marks.slice(i + 1, len));
-            else if (j > i)
-              marks = marks
-                .slice(0, i)
-                .concat(marks.slice(i + 1, j))
-                .concat(mark)
-                .concat(marks.slice(j, len));
-            continue outer;
-          }
-        }
-      }
-      let keep = 0;
-      while (keep < Math.min(active.length, len) && markEq(marks[keep], active[keep])) ++keep;
+      const { ordered, inner, noEsc, len, keep } = plan;
+      marks = ordered;
       while (keep < active.length) {
         const popped = active.pop();
         if (popped) this.text(this.markString(popped, false, items, index), false);

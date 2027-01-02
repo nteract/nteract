@@ -207,12 +207,14 @@ Inline components (`<Stat />`, `<Text />`, `<Sparkline />`, `<User />`,
 Markdown, `**bold**` around `Stat`/`Text` desugars to `weight="bold"` and
 `<span data-text-color="…">` around `Stat`/`Text`/`Sparkline` desugars to
 semantic `color` (`green` → `success`, `orange` → `warning`, `red` →
-`destructive`, `blue` → `info`, `purple` → `accent`, `gray`/`muted` → `muted`)
-with no warning unless an explicit attribute already sets it. Other formatting
-wrappers (italic, strikethrough, highlight, light color variants, or bold/color
-on components without those attributes) are dropped while saving the component,
-and `create_page`, `insert_markdown` (including list-item inserts), and
-`replace_nodes` carry a `component_formatting_normalized` warning
+`destructive`, `blue` → `info`, `purple` → `accent`, `gray` or `gray` with
+`data-variant="light"` → `muted`) with no warning. An explicit `weight` or
+`color` attribute on the component wins silently with no warning. Other
+formatting wrappers (italic, strikethrough, highlight, light variants of
+chromatic text colors, or bold/color on components without those attributes)
+are dropped while saving the component, and `create_page`, `insert_markdown`
+(including list-item inserts), and `replace_nodes` carry a
+`component_formatting_normalized` warning
 ([component-formatting-warning.ts](model/component-formatting-warning.ts)) naming
 each component's `markup`, `dropped` wrappers, and any `mapped` attributes,
 capped at 32 components (`components_truncated`). Links around components and

@@ -24,8 +24,8 @@ const maybeComponent = new RegExp(`<(?:${Object.keys(COMPONENTS).join("|")})\\b`
  * Bold around `Stat`/`Text` maps losslessly to `weight="bold"`, and text-color
  * spans around `Stat`/`Text`/`Sparkline` map to semantic `color`. Any outer
  * formatting that cannot be represented on the component (italic, strikethrough,
- * highlight, light color variants, or bold/color on components without those
- * attributes) is dropped while saving the component. This advisory names each
+ * highlight, light variants of chromatic text colors, or bold/color on
+ * components without those attributes) is dropped while saving the component. This advisory names each
  * component whose outer formatting was dropped so the caller can adjust attrs
  * directly. It never refuses or changes the write.
  */
@@ -48,11 +48,15 @@ export function componentFormattingWarning(markdown: unknown): ComponentFormatti
   if (!found.length) return null;
 
   const truncated = found.length > MAX_COMPONENTS;
-  const components = found.slice(0, MAX_COMPONENTS).map((entry) => ({
-    ...entry,
-    markup:
-      entry.markup.length > MAX_PREVIEW ? `${entry.markup.slice(0, MAX_PREVIEW)}…` : entry.markup,
-  }));
+  const components = found.slice(0, MAX_COMPONENTS).map((entry) => {
+    let markup = entry.markup;
+    if (markup.length > MAX_PREVIEW) {
+      markup = markup.slice(0, MAX_PREVIEW);
+      if (/[\ud800-\udbff]$/.test(markup)) markup = markup.slice(0, -1);
+      markup = `${markup}…`;
+    }
+    return { ...entry, markup };
+  });
 
   return {
     code: "component_formatting_normalized",

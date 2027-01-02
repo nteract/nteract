@@ -5,6 +5,7 @@ import { componentFormattingWarning } from "./component-formatting-warning.ts";
 import { applyPageOperation, createPageData, initializePage, orderedBlockIds } from "./page.ts";
 import { nodeAddresses } from "./addresses.ts";
 import { listItemsInBlock } from "./list-items.ts";
+import { projectReadContent } from "./read-content.ts";
 
 test("componentFormattingWarning stays silent for plain and losslessly mapped component wrappers", () => {
   for (const markdown of [
@@ -84,6 +85,17 @@ test("componentFormattingWarning caps component count and markup preview length"
   assert.ok(longWarn);
   assert.equal(longWarn.components[0].markup.length, 81);
   assert.ok(longWarn.components[0].markup.endsWith("…"));
+
+  // A surrogate pair straddling index 80 must back up one UTF-16 code unit so
+  // serialized receipts stay valid UTF-8 JSON for Rust serde_json.
+  const surrogateTag = `${'<Stat source="runs" column="pass" where="region='.padEnd(79, "a")}🟩" />`;
+  const surrogateWarn = componentFormattingWarning(`*${surrogateTag}*`);
+  assert.ok(surrogateWarn);
+  const preview = surrogateWarn.components[0].markup;
+  assert.equal(preview.isWellFormed(), true);
+  assert.equal(preview.length, 80);
+  assert.ok(preview.endsWith("…"));
+  assert.doesNotMatch(JSON.stringify(surrogateWarn), /\\ud[89ab][0-9a-f]{2}/i);
 
   const many = Array.from({ length: 40 }, (_, i) => `*<Stat channel="c.${i}" />*`).join(" ");
   const capped = componentFormattingWarning(many);
@@ -168,4 +180,103 @@ test("list-item insert_markdown carries component_formatting_normalized without 
       dropped: ["italic"],
     },
   ]);
+});
+
+test("mixed formatting around components survives projectReadContent -> replace_nodes with text and marks intact", () => {
+  for (const { name, input, expectedMarkdown } of [
+    {
+      name: "nested bold with inner italic tail",
+      input: '**Before __<Stat channel="c" />__ *old* price**',
+      expectedMarkdown: '**Before** <Stat channel="c" weight="bold" /> ***old* price**',
+    },
+    {
+      name: "strikethrough with inner bold tail",
+      input: '~~was <Stat channel="c" /> **old** price~~',
+      expectedMarkdown: '~~was~~ <Stat channel="c" /> ~~**old** price~~',
+    },
+    {
+      name: "bold punctuation inside strikethrough before word stays right-flanking",
+      input: "**~~Note:~~**~~text~~",
+      expectedMarkdown: "**~~Note:~~**~~text~~",
+    },
+    {
+      name: "bold parens inside strikethrough before word stays right-flanking",
+      input: "**~~(a)~~**~~b~~",
+      expectedMarkdown: "**~~(a)~~**~~b~~",
+    },
+    {
+      name: "CJK punctuation inside bold+strikethrough stays right-flanking",
+      input: "**~~注意：~~**~~文字~~",
+      expectedMarkdown: "**~~注意：~~**~~文字~~",
+    },
+  ]) {
+    let doc = A.change(A.from(createPageData({ pageId: "p-rt", title: "Roundtrip" })), (draft) =>
+      initializePage(draft, input),
+    );
+    const firstBlockId = orderedBlockIds(doc)[0];
+    const [nodeId] = nodeAddresses(doc, firstBlockId);
+    const read1 = projectReadContent(doc).blocks[0].markdown;
+    assert.equal(read1, expectedMarkdown, `${name}: initial projection`);
+
+    const spansBefore = A.spans(doc, ["blocks", firstBlockId]);
+    const marksBefore = A.marks(doc, ["blocks", firstBlockId]).map(
+      ({ start, end, name: markName, value }) => ({ start, end, name: markName, value }),
+    );
+
+    doc = A.change(doc, (draft) => {
+      applyPageOperation(draft, {
+        operation: "edit_page",
+        arguments: {
+          operations: [{ op: "replace_nodes", node_id: nodeId, markdown: read1 }],
+        },
+      });
+    });
+
+    const read2 = projectReadContent(doc).blocks[0].markdown;
+    assert.equal(read2, expectedMarkdown, `${name}: write-back projection stays identical`);
+    const replacedBlockId = orderedBlockIds(doc)[0];
+    assert.deepEqual(
+      A.spans(doc, ["blocks", replacedBlockId]),
+      spansBefore,
+      `${name}: visible text and component spans stay identical after replace_nodes`,
+    );
+    assert.deepEqual(
+      A.marks(doc, ["blocks", replacedBlockId]).map(({ start, end, name: markName, value }) => ({
+        start,
+        end,
+        name: markName,
+        value,
+      })),
+      marksBefore,
+      `${name}: marks stay identical after replace_nodes`,
+    );
+  }
+});
+
+test("crossing marks that must reopen expel leading whitespace before reopening", () => {
+  let doc = A.change(A.from(createPageData({ pageId: "p-cross", title: "Cross" })), (draft) =>
+    initializePage(draft, "ab price"),
+  );
+  const blockId = orderedBlockIds(doc)[0];
+  const [nodeId] = nodeAddresses(doc, blockId);
+  doc = A.change(doc, (draft) => {
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: {
+        operations: [
+          { op: "format_match", node_id: nodeId, match_text: "ab", add: { em: true } },
+          { op: "format_match", node_id: nodeId, match_text: "b price", add: { strong: true } },
+        ],
+      },
+    });
+  });
+  const read1 = projectReadContent(doc).blocks[0].markdown;
+  assert.equal(read1, "*a**b*** **price**");
+  doc = A.change(doc, (draft) => {
+    applyPageOperation(draft, {
+      operation: "edit_page",
+      arguments: { operations: [{ op: "replace_nodes", node_id: nodeId, markdown: read1 }] },
+    });
+  });
+  assert.equal(projectReadContent(doc).blocks[0].markdown, "*a**b*** **price**");
 });
