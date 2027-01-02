@@ -82,6 +82,11 @@ const DATA = new Set([
   "data-variant",
   "data-table-header",
   "data-table-prefers-wide",
+  "data-pages-callout",
+  "data-callout-tone",
+  "data-callout-icon",
+  "data-callout-badge",
+  "data-callout-content",
   // Cards (model/page-card.ts): image and dataframe stand-ins, and a code
   // block's language.
   "data-card-placeholder",

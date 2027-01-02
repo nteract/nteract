@@ -22,6 +22,7 @@ import {
   parseComponentParam,
 } from "./component-nodes.ts";
 import { componentProblem, type PageComponent } from "./component-catalog.ts";
+import { Callout, calloutAttrsOf, calloutOpenTag } from "./callout-nodes.ts";
 import { escapeLiteralSyntax } from "./markdown-scan.ts";
 import { dataframeLabel, unknownNodeNotice } from "./richtext-notices.ts";
 import {
@@ -253,6 +254,8 @@ function kind(node: WordgardNode): string {
       return "code_block";
     case Blockquote.type:
       return "blockquote";
+    case Callout.type:
+      return "callout";
     case HorizontalRule.type:
       return "horizontal_rule";
     case BulletList.type:
@@ -344,7 +347,7 @@ const checked = (item: WordgardNode) =>
 
 // Literal text that looks like a color tag or an entity is escaped so it
 // reads back as text. Each lookahead reads a bounded run.
-const literalColorTag = /<(?=\/?(?:mark|span)\b)|&(?=#?[a-z0-9]{1,32};)/gi;
+const literalColorTag = /<(?=\/?(?:mark|span|Callout)\b)|&(?=#?[a-z0-9]{1,32};)/gi;
 const cellEscapes = /<|&(?=#?[a-z0-9]{1,32};)/gi;
 
 class State {
@@ -939,6 +942,15 @@ const BLOCK_NODES: Record<string, BlockRenderer> = {
     if (!node.isPlot) return;
     state.wrapBlock("> ", null, node, () => state.renderContent(node));
   },
+  callout(state, node) {
+    if (!node.isPlot) return;
+    state.write(calloutOpenTag(calloutAttrsOf(node)));
+    state.ensureNewLine();
+    state.renderContent(node);
+    state.flushClose(1);
+    state.write("</Callout>");
+    state.closeBlock(node);
+  },
   display_math(state, node) {
     if (!node.isPlot) return;
     const tex = textContent(node);
@@ -1105,6 +1117,13 @@ function nodesMarkdown(nodes: readonly WordgardNode[]): string {
  */
 export const treeMarkdown = (doc: NodeContainer): string => nodesMarkdown(doc.content);
 
+function hasInlineComponent(node: WordgardNode): boolean {
+  if (!node.isPlot) return false;
+  return node.content.some(
+    (child) => child.type === InlineComponent || (child.isPlot && hasInlineComponent(child)),
+  );
+}
+
 /** Interleave observations at component leaves, keeping a single Markdown
  * renderer for the node's marks and escaping. Literal examples stay text.
  * Escape the authored fragments before adding the read-only comments. */
@@ -1112,20 +1131,40 @@ export function annotatedMarkdown(
   node: WordgardNode,
   observe: (component: PageComponent) => string,
 ) {
-  if (!node.isPlot || !node.content.some((child) => child.type === InlineComponent)) return;
+  if (!hasInlineComponent(node)) return;
   const parts: string[] = [];
   let start = 0;
   function flush(state: State) {
     // A fragment following a component starts mid-line. Keep its leading
     // spaces from being parsed as an indented code block.
     const fragment = state.chunks.slice(start).join("");
+    if (!fragment) return;
     parts.push(
       start ? escapeLiteralSyntax("x" + fragment).slice(1) : escapeLiteralSyntax(fragment),
     );
     start = state.chunks.length;
   }
   const state = new State(
-    BLOCK_NODES,
+    {
+      ...BLOCK_NODES,
+      callout(s, calloutNode) {
+        if (!calloutNode.isPlot) return;
+        s.flushClose();
+        flush(s);
+        parts.push(
+          (s.delim && s.atBlank() ? s.delim : "") +
+            calloutOpenTag(calloutAttrsOf(calloutNode)) +
+            "\n",
+        );
+        s.tail = "\n";
+        s.renderContent(calloutNode);
+        s.flushClose(1);
+        flush(s);
+        parts.push((s.delim && s.atBlank() ? s.delim : "") + "</Callout>");
+        s.tail = ">";
+        s.closeBlock(calloutNode);
+      },
+    },
     {
       ...INLINE_NODES,
       inline_component(s, item, ...rest) {

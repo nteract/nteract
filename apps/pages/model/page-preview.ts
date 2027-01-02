@@ -1,5 +1,6 @@
 import { validAlignment } from "./node-registry.ts";
 import { parseComponentParam } from "./component-nodes.ts";
+import { calloutAttrsOf } from "./callout-nodes.ts";
 import { computeTableLayout } from "./table-layout.ts";
 // A read-only rendering of a Page the viewer can show before its WASM
 // runtimes load and its first sync finishes. The host projects Wordgard's
@@ -146,6 +147,23 @@ export function renderNode(
       return [["p", {}, ...children()]];
     case "code-block":
       return [["pre", {}, ["code", {}, ...children()]]];
+    case "callout": {
+      const { tone, icon } = calloutAttrsOf(node);
+      return [
+        [
+          "div",
+          {
+            "data-pages-callout": "true",
+            "data-callout-tone": tone ?? "neutral",
+            ...(icon ? { "data-callout-icon": icon } : {}),
+          },
+          ...(icon === "none"
+            ? []
+            : [["span", { "data-callout-badge": "true", "aria-hidden": "true" }]]),
+          ["div", { "data-callout-content": "true" }, ...children()],
+        ],
+      ];
+    }
     case "ordered-list":
       return [["ol", node.tag.param === 1 ? {} : { start: node.tag.param }, ...children()]];
     case "task-list":

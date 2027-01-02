@@ -65,8 +65,8 @@ test("tool schemas use only the JSON Schema subset clients forward as written", 
 // Connections a person granted sharing carry two more tools and pay for them.
 // Both budgets include human-readable tool `title` fields (MCP 2025-06-18+)
 // and room for read_page projection choices and edit guidance.
-const TOOL_CATALOG_BUDGET = 24_750;
-const SHARING_CATALOG_BUDGET = 26_250;
+const TOOL_CATALOG_BUDGET = 24_850;
+const SHARING_CATALOG_BUDGET = 26_350;
 const INSTRUCTIONS_BUDGET = 1_400;
 
 test("read_asset and replace_match name the IDs agents need", () => {
@@ -1632,7 +1632,10 @@ test("no MCP tool tells a caller to build its key from a prefix", () => {
     if (key?.description) assert.doesNotMatch(key.description, /prefix/, tool.name);
   }
   const edit = tools.find((tool) => tool.name === "edit_page");
-  assert.match(edit.description, /set_node: \{op, node_id, match_text \(omit for dataframe\)/);
+  assert.match(
+    edit.description,
+    /set_node: \{op, node_id, match_text \(omit for callout\/dataframe\)/,
+  );
   const comments = tools.find((tool) => tool.name === "list_page_comments");
   assert.doesNotMatch(comments.inputSchema.properties.revision.description ?? "", /outline_offset/);
   assert.match(comments.description, /without Page content/);

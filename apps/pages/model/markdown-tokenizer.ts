@@ -3,6 +3,7 @@
 // `env.pagesLossy`. Token-level only; it builds no document tree.
 import { NOTE_ID } from "./footnote-ref.ts";
 import { installMathRules } from "./markdown-math.ts";
+import { installCalloutRules } from "./markdown-callout.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
 import {
   componentSupportsColor,
@@ -113,6 +114,7 @@ export const tokenizer = new MarkdownIt("commonmark", {
   linkify: false,
 }).enable(["table", "strikethrough"]);
 installMathRules(tokenizer);
+installCalloutRules(tokenizer);
 // A footnote definition, from the first character of its line that isn't a
 // space or a tab: `[^label]: body`.
 const NOTE_DEFINITION = /^\[\^([\w-]{1,64})\]:[ \t]+(.+)$/;

@@ -40,6 +40,7 @@
 // place only.
 import { isImmutableString } from "@automerge/automerge/slim";
 import { ICON_COLORS } from "./icon-catalog.ts";
+import { CALLOUT_TONES } from "./callout-catalog.ts";
 
 export type Alignment = "left" | "center" | "right";
 export type NodeKind = "text" | "text-container" | "container" | "leaf" | "embed";
@@ -126,6 +127,17 @@ export const NODE_TYPES = Object.freeze([
     kind: "container",
     governsFirstParagraph: true,
     label: "a quote's first paragraph",
+  }),
+  entry("callout", {
+    kind: "container",
+    governsFirstParagraph: true,
+    feature: "callout",
+    label: "a callout's first paragraph",
+    plural: "callouts",
+    attrs: Object.freeze({
+      tone: { type: "enum", values: CALLOUT_TONES, set: "set_node", nullable: true },
+      icon: { type: "icon", set: "set_node", nullable: true },
+    }),
   }),
   entry("aside", {
     kind: "container",

@@ -280,6 +280,7 @@ export function validateCommentSpans(spans: unknown): void {
       if (markerType(span.value) === DATAFRAME_BLOCK)
         throw Error("Comments can't hold a dataframe");
       if (markerType(span.value) === VIEW_BLOCK) throw Error("Comments can't hold a view");
+      if (markerType(span.value) === "callout") throw Error("Comments can't hold a callout");
       const attrs = span.value?.attrs as Record<string, unknown> | undefined;
       if (markerType(span.value) === "component") {
         const flat =

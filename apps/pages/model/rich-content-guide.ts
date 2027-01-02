@@ -36,6 +36,10 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ["ordered-list-item", "1. numbered lists"],
   ["task-list-item", "- [ ] / - [x] task lists"],
   ["blockquote", "> quotes"],
+  [
+    "callout",
+    '<Callout tone="neutral|info|success|warning|destructive|accent" icon="…|none">…</Callout> editable callout containers holding full Markdown blocks (paragraphs, headings, lists, code, inline components); omit tone for neutral, omit icon for the tone\'s default Lucide icon, or pass icon="none" to hide it (set_node accepts attrs {tone, icon} with or without match_text; pass icon: "default" or null to restore the tone default)',
+  ],
   ["table", "pipe tables (the first row is the header; |:---:| aligns a column)"],
   ["horizontal-rule", "--- rules"],
   [
@@ -116,7 +120,7 @@ export function markdownSyntax() {
     `- **Blocks:** ${join(blockList())}.`,
     `- **Diagrams:** ${diagram}.`,
     `- **Links:** ${headingLinks()} ${pageLinks()}`,
-    '- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Use <span data-text-color="green"> for text color, <mark> for highlights, <Icon /> for icons and <br> for line breaks in tables. Other raw HTML returns unsupported_markdown. Escape a literal $ or < with a backslash.',
+    '- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Use <Callout>…</Callout> for callouts, <span data-text-color="green"> for text color, <mark> for highlights, <Icon /> for icons and <br> for line breaks in tables. Other raw HTML returns unsupported_markdown. Escape a literal $ or < with a backslash.',
   ].join("\n");
 }
 
@@ -124,7 +128,7 @@ export function markdownSyntax() {
  * sentences. The MCP server instructions carry this; the full syntax list
  * stays in /llms.txt. */
 export function markdownRules() {
-  return `Pages Markdown: ${MARK_SYNTAX.color} (${TEXT_COLORS.join("/")}, optional data-variant="light"), ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, [text](#anchor) headings, autolinks <https://…/p/<id>> or <https://…/project/<id>> (live chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline, $$ display. <Icon name="…" /> in guide; other HTML: unsupported_markdown (escape < with \\).`;
+  return `Pages Markdown: ${MARK_SYNTAX.color} (${TEXT_COLORS.join("/")}, data-variant="light"), ${MARK_SYNTAX.highlight} (${HIGHLIGHT_COLORS.join("/")}/#rrggbb), \`\`\`${DIAGRAM_LANGUAGE} diagrams, [text](#anchor) headings, autolinks <https://…/p/<id>> or <https://…/project/<id>> (live chips; don't label). Footnotes: [^label] + [^label]: note. Math: $x^2$ inline, $$ display. <Callout>, <Icon /> in guide; other HTML: unsupported_markdown (escape < with \\).`;
 }
 
 /** The typed fields read_page's outline entries and read_page_changes'
@@ -140,7 +144,7 @@ export function richEditOperations() {
     "To change existing content without rewriting it, use edit_page:",
     "- `format_match`: add or remove formatting on matched text (`occurrence:n` picks one match, `all:true` formats every match in the node).",
     "- `replace_match`: replace matched text; pass `replacement_markdown` for inline formatting.",
-    '- `set_node`: takes `{node_id, match_text, type?, attrs?}` (omit `match_text` for dataframes) using names `read_page` reports—checks a task (`attrs.checked`), sets a code block\'s language (`attrs.language`), converts paragraph/heading (`type: "heading"`, `attrs.level`), or aligns a table column (`attrs.align`).',
+    '- `set_node`: takes `{node_id, match_text, type?, attrs?}` (omit `match_text` for callouts and dataframes) using names `read_page` reports—checks a task (`attrs.checked`), sets a code block\'s language (`attrs.language`), restyles a callout (`attrs.tone`, `attrs.icon`), converts paragraph/heading (`type: "heading"`, `attrs.level`), or aligns a table column (`attrs.align`).',
     "- `delete_node`: removes one top-level node by `node_id` or a run through `through_node_id`, including textless nodes like rules or dataframes.",
     "- `replace_nodes`: rewrites one node or a run (`node_id` through `through_node_id`) with Markdown while keeping untouched neighbours and their comment anchors.",
     "- `move_nodes`: moves a run (`node_id` through `through_node_id`) after `after_node_id`, keeping comments attached.",
@@ -159,6 +163,20 @@ export function richContentGuide() {
   return `## Rich content
 
 ${markdownSyntax()}
+
+### Callouts
+Put \`<Callout ...>\` and \`</Callout>\` on their own lines for any multi-line body (paragraphs, headings, lists, code, or inline components):
+
+\`\`\`markdown
+<Callout tone="warning">
+**Pause.** Tray 4 is empty.
+
+- Use Tray 1.
+- Check the size.
+</Callout>
+\`\`\`
+
+Tones: \`neutral\` (default when omitted), \`info\`, \`success\`, \`warning\`, \`destructive\`, \`accent\`. Omit \`icon\` for the tone's default Lucide icon, pass a curated name from the list below, or pass \`icon="none"\` to hide it. Single-line shorthand (\`<Callout tone="info">Short note</Callout>\`) works only when there are no line breaks. Restyle an existing callout in place with \`edit_page\` \`set_node\` (\`attrs: {tone, icon}\`, no \`match_text\` needed; \`icon: "default"\` or \`null\` restores the tone default) without disturbing comment anchors.
 
 ### Footnotes
 Write \`Result.[^timing]\` with a separate one-line definition \`[^timing]: Note text\`; Pages assigns the note a stable UUID. To address it directly, generate a lowercase UUID v4 and call \`edit_page\` \`set_footnote\` with that \`note_id\` and one paragraph of inline Markdown (inserting its reference with \`insert_markdown\` or \`replace_nodes\` in the same batch; reuse the ID to revise or cite the same note).

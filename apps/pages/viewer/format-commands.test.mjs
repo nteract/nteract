@@ -73,7 +73,7 @@ test("with a node selected only the image and history apply", () => {
 });
 
 test("inside a table, Insert offers the row and column actions in place of Insert table", () => {
-  assert.deepEqual(names(insertCommands({})), ["image", "table", "link"]);
+  assert.deepEqual(names(insertCommands({})), ["image", "table", "callout", "link"]);
   assert.deepEqual(names(insertCommands({ table: true })), [
     "image",
     ...names(TABLE_ACTIONS),
@@ -82,6 +82,8 @@ test("inside a table, Insert offers the row and column actions in place of Inser
   for (const name of names(TABLE_ACTIONS))
     assert.equal(commandEnabled(name, { table: true }, true), true, name);
   assert.equal(commandEnabled("table", { table: true }, true), false);
+  assert.equal(commandEnabled("callout", { table: true }, true), false);
+  assert.equal(commandEnabled("callout", {}, true), true);
   // A cell keeps its paragraph style.
   assert.equal(styleEnabled({ table: true }, true), false);
   assert.equal(styleEnabled({}, true), true);

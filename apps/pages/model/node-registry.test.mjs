@@ -71,6 +71,7 @@ test("the Wordgard model draws every block type as a known node", () => {
     heading: [marker("heading", [], { level: 2 }), text],
     "code-block": [marker("code-block", [], { params: S("py") }), text],
     blockquote: [marker("blockquote"), text],
+    callout: [marker("callout", [], { tone: S("warning"), icon: S("flame") }), text],
     aside: [marker("aside"), text],
     "unordered-list-item": [marker("unordered-list-item"), text],
     "ordered-list-item": [marker("ordered-list-item"), text],
@@ -192,9 +193,11 @@ test("helpers read the registry", () => {
   ]);
   assert.deepEqual(ALIGNMENTS, ["left", "center", "right"]);
   assert.equal(isKnownBlock("dataframe"), true);
-  assert.equal(isKnownBlock("callout"), false);
+  assert.equal(isKnownBlock("callout"), true);
+  assert.equal(isKnownBlock("future-box"), false);
   assert.equal(nodeLabel("blockquote"), "a quote's first paragraph");
-  assert.equal(nodeLabel("callout"), "a callout node");
+  assert.equal(nodeLabel("callout"), "a callout's first paragraph");
+  assert.equal(nodeLabel("future-box"), "a future-box node");
   assert.equal(nodeType("heading").attrs.level.agent, undefined);
   assert.equal(nodeType("code-block").attrs.params.agent, "language");
   assert.ok([1, 6].every(validHeadingLevel));

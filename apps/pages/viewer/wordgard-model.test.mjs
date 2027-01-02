@@ -341,14 +341,14 @@ test("decode marks a block it can't draw as stored lossy, and keeps the stored m
     [
       "a container that owns text",
       "Before\n\nAfter",
-      { type: "callout", parents: [], isEmbed: false },
+      { type: "future-box", parents: [], isEmbed: false },
       (text) => text.indexOf("After"),
       PagesUnknownBlock,
     ],
     [
       "a paragraph in an unknown container",
       "Before\n\nAfter",
-      { type: "paragraph", parents: ["callout"], isEmbed: false },
+      { type: "paragraph", parents: ["future-box"], isEmbed: false },
       beforeAfter,
       null,
     ],

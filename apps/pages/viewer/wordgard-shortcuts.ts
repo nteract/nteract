@@ -27,6 +27,7 @@ import {
   Strong,
 } from "./wordgard-model.ts";
 import { taskListInputRule } from "./wordgard-task-lists.ts";
+import { calloutInputRule } from "./wordgard-callouts.ts";
 
 export type Mark = import("wordgard/doc").Mark;
 export type PlotTag = import("wordgard/doc").Plot.Tag;
@@ -242,10 +243,21 @@ const orderedParagraphPrefix = InputRule.define({
   },
 });
 
+export const commentBlockInputRules = [
+  heading.createOnHash,
+  blockquote.createOnGT,
+  taskListInputRule,
+  bulletList.createOnDash,
+  bulletList.createOnAsterisk,
+  bulletListOnPlus,
+  orderedParagraphPrefix,
+];
+
 // A typed prefix after a LineBreak isolates that line and replays its rule.
 export const blockInputRules = [
   heading.createOnHash,
   blockquote.createOnGT,
+  calloutInputRule,
   taskListInputRule,
   bulletList.createOnDash,
   bulletList.createOnAsterisk,
@@ -687,8 +699,8 @@ export const lineDisplayMathFence = Command.handler(enter, (editor) => {
   );
 });
 
-export const markdownShortcuts = () => [
-  lineStartInputRule(),
+export const markdownShortcuts = ({ callouts = true }: { callouts?: boolean } = {}) => [
+  lineStartInputRule(callouts ? blockInputRules : commentBlockInputRules),
   orderedParagraphPrefix,
   lineCodeFence,
   lineDisplayMathFence,

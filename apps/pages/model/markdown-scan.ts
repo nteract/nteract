@@ -2,6 +2,8 @@
 // the refusal agent writes get, and the literal escaping imports and exports
 // use. Works on source text and markdown-it block tokens only.
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
+import { installCalloutRules } from "./markdown-callout.ts";
+import { parseCalloutOpenTag } from "./callout-catalog.ts";
 import MarkdownIt from "markdown-it";
 import { NOTE_ID } from "./footnote-ref.ts";
 import { ICON_TAG } from "./icon-nodes.ts";
@@ -10,7 +12,7 @@ import { colorTag, splitCells, tokenizer } from "./markdown-tokenizer.ts";
 
 export type LossyConstruct = import("./markdown-tokenizer.ts").LossyConstruct;
 export type PagesTokenizerEnv = import("./markdown-tokenizer.ts").PagesTokenizerEnv;
-export type ScanConstruct = "math" | "html";
+export type ScanConstruct = "math" | "html" | "multiline-callout";
 export type UnsupportedConstruct = LossyConstruct | "unrepresentable" | ScanConstruct;
 export type ScanRange = { construct: ScanConstruct; start: number; end: number };
 export type LocateRange = { construct: UnsupportedConstruct; start: number; end: number };
@@ -21,7 +23,11 @@ export type UnsupportedMarkdownLocation = {
   column: number;
   excerpt: string;
 };
-export type BlockTokenLike = { type: string; map?: [number, number] | null };
+export type BlockTokenLike = {
+  type: string;
+  map?: [number, number] | null;
+  meta?: Record<string, unknown> | null;
+};
 
 // Comments still refuse equation syntax. Their refusal recognizes these forms:
 // - A `$$` at a line start, after optional spaces, opens display math.
@@ -74,6 +80,7 @@ const blockTokenizer = new MarkdownIt("commonmark", {
   .enable("table")
   .disable(["inline", "text_join"]);
 installMathRules(blockTokenizer);
+installCalloutRules(blockTokenizer);
 const MASKED = "\u0000";
 
 const isAsciiPunctuation = (code: number) =>
@@ -231,7 +238,16 @@ export function scanMarkdown(
       (!includeMath && token.type === "pages_display_math")
     )
       masked.fill(1, start, end);
-    else if (token.type === "inline") inline.push([start, end, false]);
+    else if (token.type === "pages_callout_open" && token.meta?.singleLine) {
+      const openStart = Number(token.meta.openStart ?? start);
+      const openEnd = Number(token.meta.openEnd ?? openStart);
+      const closeStart = Number(token.meta.closeStart ?? end);
+      const closeEnd = Number(token.meta.closeEnd ?? end);
+      if (openEnd > openStart)
+        masked.fill(1, Math.max(0, openStart), Math.min(masked.length, openEnd));
+      if (closeEnd > closeStart)
+        masked.fill(1, Math.max(0, closeStart), Math.min(masked.length, closeEnd));
+    } else if (token.type === "inline") inline.push([start, end, false]);
     else if (token.type === "table_open")
       for (let line = token.map[0]; line < token.map[1]; line++) {
         if (line === token.map[0] + 1) continue; // the delimiter row
@@ -334,6 +350,34 @@ export function scanMarkdown(
     const last = merged.at(-1);
     if (last && range.start < last.end) last.end = Math.max(last.end, range.end);
     else merged.push({ ...range });
+  }
+  // When a multi-line <Callout ...>...</Callout> was rejected specifically
+  // because text shared a line with the opening or closing tag, give a direct
+  // line-break hint instead of the generic HTML list.
+  if (!includeMath) {
+    const lineTailHasText = (end: number) => {
+      const nl = text.indexOf("\n", end);
+      return !/^[ \t]*$/.test(text.slice(end, nl < 0 ? text.length : nl));
+    };
+    const lineHeadHasText = (start: number) => {
+      const prevNl = text.lastIndexOf("\n", start - 1);
+      return !/^[ \t]*(?:>[ \t]*)*$/.test(text.slice(prevNl + 1, start));
+    };
+    for (let i = 0; i < merged.length; i++) {
+      const open = merged[i];
+      if (open.construct !== "html") continue;
+      if (!parseCalloutOpenTag(text.slice(open.start, open.end))) continue;
+      const close = merged.find(
+        (candidate, j) =>
+          j > i &&
+          candidate.construct === "html" &&
+          text.slice(candidate.start, candidate.end) === "</Callout>" &&
+          text.slice(open.end, candidate.start).includes("\n"),
+      );
+      if (close && (lineTailHasText(open.end) || lineHeadHasText(close.start))) {
+        open.construct = "multiline-callout";
+      }
+    }
   }
   return {
     found: includeMath ? merged : merged.filter((range) => range.construct !== "math"),
@@ -513,10 +557,15 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
     advice:
       "Comments support math as source. Put it in a code span or a ```math code block, or escape each $ as \\$ to keep it as text.",
   },
+  "multiline-callout": {
+    name: "Callout delimiter",
+    advice:
+      "This Callout has multiple lines. Put the opening <Callout ...> on its own line, then the full Markdown body including any lists, then </Callout> on its own line. Retry with a fresh nonce.",
+  },
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Sparkline channel="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <Badge text="..." color="..." />, <Badge channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<Callout tone="info|success|warning|destructive|accent" icon="..."> on its own line with </Callout> on its own line, <span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Sparkline channel="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <Badge text="..." color="..." />, <Badge channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

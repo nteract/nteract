@@ -4,6 +4,7 @@ import {
   Code as CodeIcon,
   Columns3,
   Image as ImageIcon,
+  Info,
   Italic,
   Link as LinkIcon,
   List,
@@ -91,6 +92,7 @@ export const SELECTION_COMMANDS: FormatCommand[] = [BOLD, ITALIC, LINK];
 const INSERT_COMMANDS: FormatCommand[] = [
   ["image", "Insert image or dataset", ImageIcon],
   ["table", "Insert table", Table],
+  ["callout", "Callout", Info],
   LINK,
 ];
 export const TABLE_ACTIONS: FormatCommand[] = [
@@ -106,7 +108,11 @@ export const TABLE_ACTIONS: FormatCommand[] = [
  * append a row. */
 export const insertCommands = (format: FormatState | null | undefined): FormatCommand[] =>
   INSERT_COMMANDS.flatMap((entry) =>
-    entry[0] === "table" && format?.table ? TABLE_ACTIONS : [entry],
+    entry[0] === "table" && format?.table
+      ? TABLE_ACTIONS
+      : entry[0] === "callout" && format?.table
+        ? []
+        : [entry],
   );
 
 /** Commands that change state on the selection and show as pressed. Link,
@@ -138,6 +144,7 @@ export function commandEnabled(
   if (name === "undo" || name === "redo") return !!format?.[name];
   if (format?.atom || format?.nodeSelected) return false;
   if (name === "link") return !!format?.link;
+  if (name === "callout") return !format?.table;
   return name !== "table" || !format?.table;
 }
 

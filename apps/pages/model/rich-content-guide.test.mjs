@@ -26,11 +26,14 @@ test("a new mark or feature block can't ship without an agent write path", () =>
   assert.throws(() => checkCoverage(marks), /No agent syntax for marks: underline/);
   const features = {
     ...featureFile,
-    features: [...featureFile.features, { id: "callout", description: "x", blocks: ["callout"] }],
+    features: [
+      ...featureFile.features,
+      { id: "future-box", description: "x", blocks: ["future-box"] },
+    ],
   };
   assert.throws(
     () => checkCoverage(MARK_REGISTRY, features),
-    /No agent write path for blocks: callout/,
+    /No agent write path for blocks: future-box/,
   );
 });
 

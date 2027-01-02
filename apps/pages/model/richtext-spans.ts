@@ -11,6 +11,7 @@ import {
 } from "./node-registry.ts";
 import { DATAFRAME_BLOCK, parseAssetPath, readDataframe } from "../shared/dataset-assets.ts";
 import { VIEW_BLOCK, readViewNode } from "../shared/views.ts";
+import { validCalloutAttrs } from "./callout-catalog.ts";
 import { PagesUnknownBlock, PagesUnknownEmbed, decode, encode, schema } from "./wordgard-doc.ts";
 import { noticeNode, treeMarkdown } from "./markdown-serializer.ts";
 import { UNREADABLE_NAME, codeTextUnmarked, markerParents } from "./richtext-format.ts";
@@ -187,6 +188,15 @@ export function validateRichSpans(spans: readonly A.Span[], maxBytes: number = 2
         )
       )
         throw Error("Invalid view: view_id must be a view id");
+      if (
+        type === "callout" &&
+        !validCalloutAttrs(
+          Object.fromEntries(
+            Object.entries(attrs).map(([k, v]) => [k, A.isImmutableString(v) ? String(v) : v]),
+          ),
+        )
+      )
+        throw Error("Invalid callout attributes");
     } else throw Error("Unsupported rich span");
   }
   const decoded = decode(codeTextUnmarked(spans));

@@ -220,6 +220,14 @@ each component's `markup`, `dropped` wrappers, and any `mapped` attributes,
 capped at 32 components (`components_truncated`). Links around components and
 wrapped mentions in comment bodies remain refused with `wrapped-component`.
 
+`<Callout>` blocks (`<Callout tone="neutral|info|success|warning|destructive|accent" icon="…|none">…</Callout>`)
+are native editable Automerge block containers ([callout-catalog.ts](model/callout-catalog.ts),
+[callout-nodes.ts](model/callout-nodes.ts), [wordgard-callouts.ts](viewer/wordgard-callouts.ts))
+gated by the `callout` schema feature. They hold regular Markdown blocks
+(paragraphs, headings, lists, code, inline components) with full in-place
+editing, passage comments, annotated `read_page` projection, and `set_node`
+attribute updates (`tone`, `icon`, with or without `match_text`).
+
 A read shows a placed view as `[View: <view_id>]` and a source-bound dataframe
 as `[Dataframe: <title>; source: <source_id>]`. Written as Markdown, either line
 is plain text. `create_page` and `edit_page` receipts carry a `placeholder_text`

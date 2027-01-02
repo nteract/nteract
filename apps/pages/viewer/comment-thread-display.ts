@@ -285,6 +285,7 @@ const BLOCK_KINDS: Record<string, string> = {
   paragraph: "Paragraph",
   "code-block": "Code",
   blockquote: "Quote",
+  callout: "Callout",
   image: "Image",
   dataframe: "Dataframe",
 };

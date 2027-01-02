@@ -3,6 +3,7 @@ import { FootnoteRef } from "./footnote-ref.ts";
 import { InlineMath, DisplayMath, mathTextChildren } from "./math-nodes.ts";
 import { InlineIcon, ListItemIcon } from "./icon-nodes.ts";
 import { InlineComponent } from "./component-nodes.ts";
+import { Callout, calloutTag, validCalloutAttrs } from "./callout-nodes.ts";
 import { Leaf, Mark } from "wordgard/doc";
 import {
   schema,
@@ -221,7 +222,9 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
         )
           frame.children.shift();
         if (
-          (frame.tag.type === ListItem.type || frame.tag.type === Blockquote.type) &&
+          (frame.tag.type === ListItem.type ||
+            frame.tag.type === Blockquote.type ||
+            frame.tag.type === Callout.type) &&
           !frame.children.length
         )
           frame.children.push(Paragraph.create([]));
@@ -236,6 +239,13 @@ export function parseTokens(tokens: readonly ParseToken[]): PlotDoc {
       let tag: PlotTag | undefined = Object.hasOwn(BLOCK_TAGS, name) ? BLOCK_TAGS[name] : undefined;
       if (name === "heading") tag = Heading.of(Number((token.tag ?? "h1").slice(1)));
       if (name === "ordered_list") tag = OrderedList.of(1);
+      if (name === "pages_callout") {
+        const attrs = validCalloutAttrs({
+          tone: token.attrGet("tone") ?? undefined,
+          icon: token.attrGet("icon") ?? undefined,
+        });
+        tag = calloutTag(attrs ?? {});
+      }
       if (name === "list_item") {
         const checked = token.attrGet("checked");
         const icon = token.attrGet("icon");
