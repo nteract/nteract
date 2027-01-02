@@ -2,7 +2,7 @@
 // table line breaks, color and highlight tags) and the lossy-construct rules that record
 // `env.pagesLossy`. Token-level only; it builds no document tree.
 import { NOTE_ID } from "./footnote-ref.ts";
-import { installMathRules } from "./markdown-math.ts";
+import { inlineEquationMarkdown, installMathRules } from "./markdown-math.ts";
 import { installCalloutRules } from "./markdown-callout.ts";
 import { ICON_TAG, formatIconParam, parseIconTag } from "./icon-nodes.ts";
 import {
@@ -636,7 +636,25 @@ tokenizer.core.ruler.after("inline", "pages_lossy", (state: CoreState) => {
       else if (child.type === "pages_text_color_close") textColorStack.pop();
       const depth =
         strongDepth + linkDepth + emDepth + strikeDepth + highlightDepth + textColorStack.length;
-      if (child.type === "pages_inline_math" && depth > 0) lossy(env, "wrapped-math", find("$"));
+      if (child.type === "pages_inline_math" && depth > 0) {
+        if (linkDepth > 0 || env.commentBody) {
+          lossy(env, "wrapped-math", find("$"));
+        } else if (env.pagesNormalizedComponents) {
+          const dropped: string[] = [];
+          if (strongDepth > 0) dropped.push("bold");
+          if (textColorStack.length > 0) dropped.push("text color");
+          if (emDepth > 0) dropped.push("italic");
+          if (strikeDepth > 0) dropped.push("strikethrough");
+          if (highlightDepth > 0) dropped.push("highlight");
+          if (dropped.length > 0) {
+            env.pagesNormalizedComponents.push({
+              component: "Math",
+              markup: inlineEquationMarkdown(child.content, false),
+              dropped,
+            });
+          }
+        }
+      }
       if (child.type === "pages_icon" && depth > 0) lossy(env, "wrapped-icon", find("<Icon"));
       if (child.type === "pages_invalid_icon") lossy(env, "invalid-icon", find("<Icon"));
       if (child.type === "pages_component" && depth > 0) {

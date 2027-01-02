@@ -265,11 +265,20 @@ for (const [source, expected] of [
   });
 }
 
-test("equations preserve neighbouring currency and refuse unsupported formatting", () => {
+test("equations preserve neighbouring currency, normalize prose formatting, and refuse linked math", () => {
   const mixed = parseAgentMarkdown("It costs $5 ($x$ per unit).");
   assert.equal(mixed.firstChild.firstChild.param, "It costs $5 (");
   assert.equal(mixed.firstChild.content[1].param, "x");
-  assert.equal(unsupportedMarkdown("**$x$**")?.construct, "wrapped-math");
+  assert.equal(unsupportedMarkdown("**$x$**"), null);
+  assert.equal(unsupportedMarkdown("[$x$](https://example.com)")?.construct, "wrapped-math");
+  const boldMath = parseAgentMarkdown("**Key path ($A \\to B$):**");
+  assert.equal(boldMath.firstChild.content.length, 3);
+  assert.equal(boldMath.firstChild.content[0].param, "Key path (");
+  assert.equal(boldMath.firstChild.content[1].param, "A \\to B");
+  assert.equal(boldMath.firstChild.content[2].param, "):");
+  const exported = exportMarkdown(boldMath);
+  assert.equal(exported, "**Key path (**$A \\to B$**):**");
+  assert.ok(parseAgentMarkdown(exported).eq(boldMath));
   assert.doesNotThrow(() => parseMarkdown("$a`b$<b>`"));
 });
 

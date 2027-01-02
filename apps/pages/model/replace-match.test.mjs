@@ -726,3 +726,56 @@ test("a passage edit refuses a block longer than MAX_PASSAGE_BLOCK_LENGTH", () =
     /Block is too large for replace_match/,
   );
 });
+
+test("match_zero stays strict and hints plain visible text when stripping Markdown delimiters matches once", () => {
+  const { doc, id } = fixture("Keep **bold** and `code` here");
+  const nodeId = nodeAddresses(doc, id)[0];
+  const beforeHeads = A.getHeads(doc);
+
+  assert.throws(
+    () => replace(doc, id, { match_text: "**bold**", replacement: "strong" }),
+    (error) =>
+      error?.editReason === "match_zero" &&
+      error.message.includes("found 0 matches") &&
+      error.message.includes('Plain visible text "bold" matches once in this node.'),
+  );
+  assert.deepEqual(A.getHeads(doc), beforeHeads);
+  assert.equal(projectPage(doc).blocks[0].markdown, "Keep **bold** and `code` here");
+
+  assert.throws(
+    () =>
+      A.change(doc, (draft) => {
+        applyPageOperation(draft, {
+          operation: "edit_page",
+          arguments: {
+            operations: [
+              { op: "format_match", node_id: nodeId, match_text: "`code`", add: { strong: true } },
+            ],
+          },
+        });
+      }),
+    (error) =>
+      error?.editReason === "match_zero" &&
+      error.message.includes("found 0 matches") &&
+      error.message.includes('Plain visible text "code" matches once in this node.'),
+  );
+
+  // No hint when stripped text matches 0 times.
+  assert.throws(
+    () => replace(doc, id, { match_text: "**missing**", replacement: "other" }),
+    (error) =>
+      error?.editReason === "match_zero" &&
+      error.message.includes("found 0 matches") &&
+      !error.message.includes("Plain visible text"),
+  );
+
+  // No hint when stripped text matches more than once.
+  const dup = fixture("Repeat **bold** and **bold** again");
+  assert.throws(
+    () => replace(dup.doc, dup.id, { match_text: "**bold**", replacement: "strong" }),
+    (error) =>
+      error?.editReason === "match_zero" &&
+      error.message.includes("found 0 matches") &&
+      !error.message.includes("Plain visible text"),
+  );
+});

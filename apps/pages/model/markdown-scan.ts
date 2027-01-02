@@ -514,9 +514,9 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
       "Use it in a link such as [text][label], or remove it. Write [label]: as \\[label]: to keep it as text.",
   },
   "wrapped-math": {
-    name: "Formatting around an equation",
+    name: "An equation inside a link or unsupported wrapper",
     advice:
-      "Put formatting inside the LaTeX expression, or move the equation outside the formatted passage.",
+      "Keep the equation outside links (and outside formatting in comments). Put styling inside the LaTeX expression if needed.",
   },
   "wrapped-image": {
     name: "An image inside a link or formatting",
