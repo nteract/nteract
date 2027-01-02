@@ -202,6 +202,24 @@ lists (`lists_truncated`). It covers `create_page`, `insert_markdown` and
 `replace_nodes`. The editor resets a typed start to 1 too
 (`wordgardListStarts`), with no warning.
 
+Inline components (`<Stat />`, `<Text />`, `<Sparkline />`, `<User />`,
+`<Agent />`) are stored as flat embeds rather than marked text runs. In Page
+Markdown, `**bold**` around `Stat`/`Text` desugars to `weight="bold"` and
+`<span data-text-color="…">` around `Stat`/`Text`/`Sparkline` desugars to
+semantic `color` (`green` → `success`, `orange` → `warning`, `red` →
+`destructive`, `blue` → `info`, `purple` → `accent`, `gray` or `gray` with
+`data-variant="light"` → `muted`) with no warning. An explicit `weight` or
+`color` attribute on the component wins silently with no warning. Other
+formatting wrappers (italic, strikethrough, highlight, light variants of
+chromatic text colors, or bold/color on components without those attributes)
+are dropped while saving the component, and `create_page`, `insert_markdown`
+(including list-item inserts), and `replace_nodes` carry a
+`component_formatting_normalized` warning
+([component-formatting-warning.ts](model/component-formatting-warning.ts)) naming
+each component's `markup`, `dropped` wrappers, and any `mapped` attributes,
+capped at 32 components (`components_truncated`). Links around components and
+wrapped mentions in comment bodies remain refused with `wrapped-component`.
+
 A read shows a placed view as `[View: <view_id>]` and a source-bound dataframe
 as `[Dataframe: <title>; source: <source_id>]`. Written as Markdown, either line
 is plain text. `create_page` and `edit_page` receipts carry a `placeholder_text`

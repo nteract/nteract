@@ -490,9 +490,9 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
       'Use <Icon name="circle-check" color="success" /> with a curated Lucide name from /llms/rich-content.txt and a semantic color (muted, success, warning, destructive, info, accent), or escape < as \\<.',
   },
   "wrapped-component": {
-    name: "A component inside a link or formatting",
+    name: "A component inside a link or unsupported wrapper",
     advice:
-      'Keep the tag outside links and formatting (only **bold** around Stat or Text is accepted, or set weight="bold").',
+      'Keep the tag outside links (and outside formatting in comments). In Page prose, use weight="bold" on Stat/Text and color on Stat/Text/Sparkline.',
   },
   "invalid-component": {
     name: "A component with a missing, unknown or invalid attribute",

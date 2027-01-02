@@ -16,7 +16,7 @@
 // access: the reader's own session fetches the bytes.
 import { SOURCE_ID_PATTERN } from "../shared/sources.ts";
 import { validChannelName } from "../shared/view-state.ts";
-import { ICON_COLORS } from "./icon-catalog.ts";
+import { ICON_COLORS, type IconColor } from "./icon-catalog.ts";
 
 export type ComponentAttrs = Readonly<Record<string, string>>;
 export type PageComponent = Readonly<{ name: string; attrs: ComponentAttrs }>;
@@ -155,6 +155,30 @@ function attributeSpecs(name: string, attrs: ComponentAttrs) {
 export function componentSupportsWeight(component: PageComponent): boolean {
   const specs = attributeSpecs(component.name, component.attrs);
   return !!specs && Object.hasOwn(specs, "weight");
+}
+
+/** Whether `component` declares a `color` attribute (`Stat`, `Text`, or `Sparkline`). */
+export function componentSupportsColor(component: PageComponent): boolean {
+  const specs = attributeSpecs(component.name, component.attrs);
+  return !!specs && Object.hasOwn(specs, "color");
+}
+
+const TEXT_COLOR_TO_COMPONENT_COLOR: Readonly<Record<string, IconColor>> = Object.freeze({
+  green: "success",
+  orange: "warning",
+  red: "destructive",
+  blue: "info",
+  purple: "accent",
+  gray: "muted",
+  muted: "muted",
+});
+
+/** Map a stored text-color mark (`marks.ts`) to a component semantic color (`ICON_COLORS`). */
+export function textColorToComponentColor(storedColor: string): IconColor | null {
+  const base = storedColor.startsWith("light-") ? storedColor.slice("light-".length) : storedColor;
+  return Object.hasOwn(TEXT_COLOR_TO_COMPONENT_COLOR, base)
+    ? TEXT_COLOR_TO_COMPONENT_COLOR[base]
+    : null;
 }
 
 /** Declared attributes in catalog order, then any others by name. */

@@ -89,27 +89,12 @@ test("authored components take only declared attributes and values", () => {
     assert.equal(parseComponentTag(tag), null, tag);
     assert.throws(() => parseAgentMarkdown(tag), tag);
   }
-  assert.throws(() => parseAgentMarkdown('*<Stat source="runs" column="pass" />*'));
-  assert.throws(() => parseAgentMarkdown('***<Stat source="runs" column="pass" />***'));
   assert.throws(() =>
     parseAgentMarkdown('[<Stat source="runs" column="pass" />](https://example.com)'),
   );
   assert.throws(() =>
     parseAgentMarkdown('[**<Stat source="runs" column="pass" />**](https://example.com)'),
   );
-  assert.throws(() =>
-    parseAgentMarkdown('**<mark data-color="yellow"><Stat source="runs" column="pass" /></mark>**'),
-  );
-  assert.throws(() =>
-    parseAgentMarkdown(
-      '**<span data-text-color="green"><Stat source="runs" column="pass" /></span>**',
-    ),
-  );
-  assert.throws(() => parseAgentMarkdown('~~**<Stat source="runs" column="pass" />**~~'));
-  assert.throws(() => parseAgentMarkdown('**Before __<Stat channel="demo.count" />__ after**'));
-  assert.throws(() => parseAgentMarkdown('**<Sparkline source="runs" column="pass" />**'));
-  assert.throws(() => parseAgentMarkdown('**<User id="user:kilo:ada" />**'));
-  assert.throws(() => parseAgentMarkdown('**<Agent id="agent:kilo:reviewer" />**'));
   assert.throws(() => parseInlineMarkdown('**<Stat channel="demo.count" />**'));
   assert.throws(() => parseAgentMarkdown('**<User id="user:kilo:ada" />**', { commentBody: true }));
   // In comment bodies, Stat/Text tags are not tokenized as components at all.
@@ -121,7 +106,7 @@ test("authored components take only declared attributes and values", () => {
   assert.equal(validComponent({ name: "Stat", column: { nested: true } }), null);
 });
 
-test("bold Markdown around Stat or Text desugars to weight=bold without altering default weight", () => {
+test("bold and color Markdown around components desugar cleanly and nested marks keep outer formatting", () => {
   assert.equal(
     roundTrip('<Text channel="demo.team" /> and <Stat channel="demo.count" />'),
     '<Text channel="demo.team" /> and <Stat channel="demo.count" />',
@@ -133,6 +118,16 @@ test("bold Markdown around Stat or Text desugars to weight=bold without altering
     roundTrip('__<Stat source="runs" column="pass" />__'),
     '<Stat source="runs" column="pass" weight="bold" />',
   );
+  assert.equal(
+    roundTrip('**Before __<Stat channel="demo.count" />__ after**'),
+    '**Before** <Stat channel="demo.count" weight="bold" /> **after**',
+  );
+  assert.equal(roundTrip("**outer __inner__ tail**"), "**outer inner tail**");
+  assert.equal(roundTrip("*a _b_ c*"), "*a b c*");
+  assert.deepEqual(parseInlineMarkdown("**outer __inner__ tail**"), [
+    { text: "outer inner tail", marks: { strong: true } },
+  ]);
+  assert.deepEqual(parseInlineMarkdown("*a _b_ c*"), [{ text: "a b c", marks: { em: true } }]);
   assert.equal(
     roundTrip('**<Text channel="demo.team" color="accent" />**'),
     '<Text channel="demo.team" weight="bold" color="accent" />',
@@ -148,6 +143,66 @@ test("bold Markdown around Stat or Text desugars to weight=bold without altering
   assert.equal(
     roundTrip('**Total: <Stat channel="demo.count" /> items**'),
     '**Total:** <Stat channel="demo.count" weight="bold" /> **items**',
+  );
+  for (const [textColor, componentColor] of [
+    ["green", "success"],
+    ["orange", "warning"],
+    ["red", "destructive"],
+    ["blue", "info"],
+    ["purple", "accent"],
+    ["gray", "muted"],
+  ]) {
+    assert.equal(
+      roundTrip(`<span data-text-color="${textColor}"><Stat channel="demo.count" /></span>`),
+      `<Stat channel="demo.count" color="${componentColor}" />`,
+      textColor,
+    );
+  }
+  assert.equal(
+    roundTrip(
+      '<span data-text-color="gray" data-variant="light"><Text channel="demo.team" /></span>',
+    ),
+    '<Text channel="demo.team" color="muted" />',
+  );
+  assert.equal(
+    roundTrip('<span data-text-color="blue"><Sparkline source="runs" column="pass" /></span>'),
+    '<Sparkline source="runs" column="pass" color="info" />',
+  );
+  assert.equal(
+    roundTrip('**<span data-text-color="green"><Text channel="demo.status" /></span>**'),
+    '<Text channel="demo.status" weight="bold" color="success" />',
+  );
+  assert.equal(
+    roundTrip(
+      '<span data-text-color="green">Status: <Stat channel="demo.count" color="destructive" /></span>',
+    ),
+    '<span data-text-color="green">Status: </span><Stat channel="demo.count" color="destructive" />',
+  );
+  // Unsupported formatting marks unwrap gracefully while saving the component.
+  assert.equal(
+    roundTrip('*<Stat source="runs" column="pass" />*'),
+    '<Stat source="runs" column="pass" />',
+  );
+  assert.equal(
+    roundTrip('***<Stat source="runs" column="pass" />***'),
+    '<Stat source="runs" column="pass" weight="bold" />',
+  );
+  assert.equal(
+    roundTrip('**<mark data-color="yellow"><Stat source="runs" column="pass" /></mark>**'),
+    '<Stat source="runs" column="pass" weight="bold" />',
+  );
+  assert.equal(
+    roundTrip('~~**<Stat source="runs" column="pass" />**~~'),
+    '<Stat source="runs" column="pass" weight="bold" />',
+  );
+  assert.equal(
+    roundTrip('**<Sparkline source="runs" column="pass" />**'),
+    '<Sparkline source="runs" column="pass" />',
+  );
+  assert.equal(roundTrip('**<User id="user:kilo:ada" />**'), '<User id="user:kilo:ada" />');
+  assert.equal(
+    roundTrip('**<Agent slug="reviewer" owner="user:kilo:ada" />**'),
+    '<Agent slug="reviewer" owner="user:kilo:ada" />',
   );
   const mixedTable = roundTrip(
     '| Metric |\n| --- |\n| **Total: <Stat channel="demo.count" />** (*live*) |',

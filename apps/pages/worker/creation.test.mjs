@@ -76,19 +76,32 @@ for (const fault of ["metadata", "flush", "final-sync"]) {
         body: JSON.stringify({
           page_id: pageId,
           title,
-          markdown: `# ${title}\n\nOriginal content\n\n4. Fourth step\n\n[View: daily]`,
+          markdown: `# ${title}\n\nOriginal *<Stat channel="demo.count" />* content\n\n4. Fourth step\n\n[View: daily]`,
         }),
       });
     assert.equal((await page.run(request())).status, 500);
     const receipt = structuredClone(page.metadata.createdReceipt);
     assert.deepEqual(
       receipt.warnings.map(({ code }) => code),
-      ["title_too_long", "opening_heading_repeats_title", "list_numbers_reset", "placeholder_text"],
+      [
+        "title_too_long",
+        "opening_heading_repeats_title",
+        "list_numbers_reset",
+        "component_formatting_normalized",
+        "placeholder_text",
+      ],
     );
     assert.equal(receipt.title, title);
-    const [tooLong, opening, lists] = receipt.warnings;
+    const [tooLong, opening, lists, componentFmt] = receipt.warnings;
     assert.equal(tooLong.suggested_title, "Launch plan for Pages");
     assert.deepEqual(lists.lists, [{ start: 4, first_item: "Fourth step" }]);
+    assert.deepEqual(componentFmt.components, [
+      {
+        component: "Stat",
+        markup: '<Stat channel="demo.count" />',
+        dropped: ["italic"],
+      },
+    ]);
     assert.equal(opening.heading, title);
     // Its nodes' ids, so the first edit needs no read; the warning names the
     // heading by its id.
@@ -96,7 +109,7 @@ for (const fault of ["metadata", "flush", "final-sync"]) {
     assert.deepEqual(receipt.nodes, nodeAddresses(doc, key));
     assert.equal(receipt.node_id, undefined);
     assert.equal(receipt.nodes.length, 4);
-    assert.equal(receipt.warnings[3].node_id, receipt.nodes[3]);
+    assert.equal(receipt.warnings[4].node_id, receipt.nodes[3]);
     assert.equal(opening.node_id, receipt.nodes[0]);
     const recordedCreation = await storage.get("host/creation");
     assert.deepEqual(
