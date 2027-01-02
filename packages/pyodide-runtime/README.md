@@ -12,7 +12,7 @@ See the [boundary map](../../docs/memos/python-runtime-boundaries.md).
 ## Build and test
 
 - Build this package: `pnpm --filter @nteract/pyodide-runtime build`
-- Run unit tests: `pnpm --filter @nteract/pyodide-runtime test` (runs pinned Pyodide under Node, including IPython lifecycle and traceback attribution)
+- Run unit tests: `pnpm --filter @nteract/pyodide-runtime test` (runs pinned Pyodide under Node, including IPython lifecycle and traceback attribution, plus native `workerd` execution in `test/workerd.test.mjs` when `workerd` is available; set `PYODIDE_REQUIRE_WORKERD=1` to fail instead of skipping)
 - Assemble service assets: `pnpm --filter @nteract/preview-python build` (real celld tests remain in the service app)
 - Entry points: `./deployment` assembles immutable deployment assets; `./assets/*` exposes generated machine modules to the celld test harness.
 

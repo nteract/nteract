@@ -181,7 +181,7 @@ def fetch_pages_llms_index(
 
     - When `llms_override_dir` contains `llms.txt`, returns that local file directly.
     - Keyed by `(origin, os.environ.get("PAGES_DIST_DIR", ""))` so switching
-      ephemeral `celld` release builds on a reused port never serves stale docs.
+      ephemeral `workerd` release builds on a reused port never serves stale docs.
     - When `force_refresh=True` and an ETag/Last-Modified was cached, sends
       `If-None-Match` so HTTP 304 reuses the cached body without re-downloading.
     """
