@@ -36,6 +36,10 @@ export const BLOCK_SYNTAX: readonly (readonly [string, string])[] = Object.freez
   ["ordered-list-item", "1. numbered lists"],
   ["task-list-item", "- [ ] / - [x] task lists"],
   ["blockquote", "> quotes"],
+  [
+    "callout",
+    '<Callout tone="neutral|info|success|warning|destructive|accent" icon="…|none">…</Callout> editable callout containers holding full Markdown blocks (paragraphs, headings, lists, code, inline components); omit tone for neutral, omit icon for the tone\'s default Lucide icon, or pass icon="none" to hide it (also settable via set_node attrs {tone, icon} with or without match_text)',
+  ],
   ["table", "pipe tables (the first row is the header; |:---:| aligns a column)"],
   ["horizontal-rule", "--- rules"],
   [
@@ -116,7 +120,7 @@ export function markdownSyntax() {
     `- **Blocks:** ${join(blockList())}.`,
     `- **Diagrams:** ${diagram}.`,
     `- **Links:** ${headingLinks()} ${pageLinks()}`,
-    '- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Use <span data-text-color="green"> for text color, <mark> for highlights, <Icon /> for icons and <br> for line breaks in tables. Other raw HTML returns unsupported_markdown. Escape a literal $ or < with a backslash.',
+    '- **Escaping & HTML:** Prices such as $5 and $10 stay literal. Use <Callout>…</Callout> for callouts, <span data-text-color="green"> for text color, <mark> for highlights, <Icon /> for icons and <br> for line breaks in tables. Other raw HTML returns unsupported_markdown. Escape a literal $ or < with a backslash.',
   ].join("\n");
 }
 

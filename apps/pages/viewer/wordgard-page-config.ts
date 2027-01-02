@@ -4,6 +4,7 @@
 // way the Page does.
 import { mathShapes, wordgardMathEditing } from "./wordgard-math.ts";
 import { iconShapes } from "./wordgard-icons.ts";
+import { wordgardCallouts } from "./wordgard-callouts.ts";
 import { Wordgard, Decoration } from "wordgard/editor";
 import { GardState } from "wordgard/state";
 import { tables } from "wordgard/table";
@@ -59,6 +60,7 @@ export const pageNodes = () => [
   orderedList(),
   taskLists(),
   blockquote(),
+  wordgardCallouts(),
   codeBlock(),
 ];
 

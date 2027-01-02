@@ -546,7 +546,7 @@ test("outline fields bound per-item values, cover ragged tables and name unknown
     // A paragraph inside a container a newer build added.
     A.splitBlock(draft, path, draft.blocks[id].richText.indexOf("After") - 1, {
       type: S("paragraph"),
-      parents: [S("callout")],
+      parents: [S("future-box")],
       attrs: {},
       isEmbed: false,
     });
@@ -562,7 +562,7 @@ test("outline fields bound per-item values, cover ragged tables and name unknown
   });
   const outline = projectReadContent(doc, {}).outline;
   const unknown = outline.find((entry) => entry.type === "unknown");
-  assert.equal(unknown.node_type, "callout");
+  assert.equal(unknown.node_type, "future-box");
   assert.equal(unknown.attrs, undefined);
   const list = outline.find((entry) => entry.type === "task-list").summary;
   assert.equal(list.items, OUTLINE_MAX_ITEMS + 5);

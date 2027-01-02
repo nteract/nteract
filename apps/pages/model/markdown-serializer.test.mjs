@@ -327,13 +327,13 @@ test("a notice separates from the block after it as a paragraph does", () => {
   const li = "unordered-list-item";
   const { doc, id } = pageWithSpans([
     block(li),
-    block("callout", [li]),
-    block(li, [li, "callout"]),
-    block(li, [li, "callout"]),
+    block("future-box", [li]),
+    block(li, [li, "future-box"]),
+    block(li, [li, "future-box"]),
     text("b"),
   ]);
   const stored = blockMarkdown(doc.blocks[id], doc.page_id);
-  assert.equal(stored, "- \n  \\[Unsupported node: callout\\]\n\n  - \n  - b");
+  assert.equal(stored, "- \n  \\[Unsupported node: future-box\\]\n\n  - \n  - b");
   assert.equal(headings(stored), 0, stored);
   A.free(doc);
 });

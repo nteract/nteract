@@ -6,6 +6,7 @@ import { Correction, GardSelection, GardState, Transaction } from "wordgard/stat
 import { insertLineBreak } from "wordgard/command";
 import { history } from "wordgard/history";
 import { DisplayMath } from "../model/math-nodes.ts";
+import { Callout } from "../model/callout-nodes.ts";
 import {
   decode,
   encode,
@@ -394,6 +395,7 @@ function nativeAncestry(doc: WGDoc, pos: number): string[] | null {
     else if (type === CodeBlock.type) parents.push("code-block");
     else if (type === DisplayMath.type) parents.push("display-math");
     else if (type === Blockquote.type) parents.push("blockquote");
+    else if (type === Callout.type) parents.push("callout");
     else if (type === Aside.type) parents.push("aside");
     else if (type === Table.type) parents.push("table");
     else if (type === TableRow.type) parents.push("table-row");

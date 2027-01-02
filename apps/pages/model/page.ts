@@ -46,7 +46,7 @@ import {
 } from "./replace-match.ts";
 import { deleteTableRows, insertTableRows } from "./table-rows.ts";
 import { deleteListItems, insertListItems } from "./list-items.ts";
-import { REFUSED_FIELDS, setNode } from "./set-node.ts";
+import { REFUSED_FIELDS, directNodeMarker, setNode } from "./set-node.ts";
 import { listStartWarning } from "./list-start-warning.ts";
 import { componentFormattingWarning } from "./component-formatting-warning.ts";
 import { insertOperation, insertedTypes, markerType, validAlignment } from "./node-registry.ts";
@@ -745,10 +745,28 @@ function applyEdit(doc: Doc, op: Input, at: Targets, context: EditContext) {
       return here === target.start;
     });
     const marker = spans[index];
+    if (marker?.type === "block" && String(marker.value.type) === "callout") {
+      const edit = setNode(
+        doc,
+        id,
+        {
+          ...op,
+          [directNodeMarker]: {
+            outerAt: target.start,
+            start: target.start,
+            end: target.end,
+          },
+        },
+        trace,
+        context,
+      );
+      const { op: name, ...rest } = edit;
+      return { op: name, node_id: op.node_id, ...rest };
+    }
     if (marker?.type !== "block" || String(marker.value.type) !== DATAFRAME_BLOCK)
       throw refused(
         "set_node_needs_match",
-        "set_node without match_text requires a dataframe node's id",
+        "set_node without match_text requires a dataframe or callout node's id",
         "match_text",
       );
     if (

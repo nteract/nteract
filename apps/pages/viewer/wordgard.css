@@ -2500,3 +2500,281 @@ span.unknown-node {
 .render-failure {
   color: var(--foreground);
 }
+
+/* Native Callout block container: standalone semantic icon and soft borderless
+   surface wash so editorial callouts stay distinct from bordered chrome. */
+.wordgard-document [data-pages-callout="true"] {
+  --callout-sev: var(--muted-foreground);
+  --callout-ink: var(--muted-foreground);
+  --callout-bg: color-mix(in srgb, var(--muted) 72%, var(--card));
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.65rem;
+  margin: 1rem 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: var(--radius-md);
+  background: var(--callout-bg);
+  color: var(--foreground);
+}
+.wordgard-document [data-pages-callout="true"][data-callout-tone="info"] {
+  --callout-sev: var(--sev-info);
+  --callout-ink: color-mix(in oklab, var(--sev-info) 74%, var(--foreground));
+  --callout-bg: color-mix(in srgb, var(--callout-sev) 8%, var(--card));
+}
+.wordgard-document [data-pages-callout="true"][data-callout-tone="success"] {
+  --callout-sev: var(--sev-ok);
+  --callout-ink: var(--success, color-mix(in oklab, var(--sev-ok) 68%, var(--foreground)));
+  --callout-bg: color-mix(in srgb, var(--callout-sev) 8%, var(--card));
+}
+.wordgard-document [data-pages-callout="true"][data-callout-tone="warning"] {
+  --callout-sev: var(--sev-warn);
+  --callout-ink: var(--warning, color-mix(in oklab, var(--sev-warn) 58%, var(--foreground)));
+  --callout-bg: color-mix(in srgb, var(--callout-sev) 8%, var(--card));
+}
+.wordgard-document [data-pages-callout="true"][data-callout-tone="destructive"] {
+  --callout-sev: var(--sev-error);
+  --callout-ink: color-mix(in oklab, var(--sev-error) 82%, var(--foreground));
+  --callout-bg: color-mix(in srgb, var(--callout-sev) 8%, var(--card));
+}
+.wordgard-document [data-pages-callout="true"][data-callout-tone="accent"] {
+  --callout-sev: var(--primary);
+  --callout-ink: var(--primary);
+  --callout-bg: color-mix(in srgb, var(--callout-sev) 8%, var(--card));
+}
+:root.dark
+  .wordgard-document
+  [data-pages-callout="true"][data-callout-tone]:not([data-callout-tone="neutral"]) {
+  --callout-bg: color-mix(in srgb, var(--callout-sev) 10%, var(--card));
+}
+.wordgard-document .pages-callout-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+  width: 1.25rem;
+  height: 1.25rem;
+  margin-top: 0.175rem;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--callout-ink);
+  font-size: 1rem;
+  line-height: 1;
+  user-select: none;
+}
+.wordgard-document .pages-callout-badge-button {
+  cursor: pointer;
+  transition: background-color 120ms ease;
+}
+.wordgard-document .pages-callout-badge-button:hover {
+  background: color-mix(in srgb, var(--callout-sev) 14%, transparent);
+}
+.wordgard-document .pages-callout-badge-button:focus-visible,
+.wordgard-document .pages-callout-style-trigger:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.wordgard-document .pages-callout-style-trigger {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.5rem;
+  display: inline-flex;
+  align-items: center;
+  padding: 0.15rem 0.45rem;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  background: var(--card);
+  color: var(--muted-foreground);
+  font-family: var(--font-sans);
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1.3;
+  cursor: pointer;
+  user-select: none;
+  opacity: 0;
+  transition:
+    opacity 120ms ease,
+    color 120ms ease;
+}
+.wordgard-document
+  [data-pages-callout="true"]:is(:hover, :focus-within)
+  .pages-callout-style-trigger,
+.wordgard-document .pages-callout-style-trigger[aria-expanded="true"] {
+  opacity: 1;
+}
+.wordgard-document .pages-callout-style-trigger:hover {
+  color: var(--foreground);
+}
+.wordgard-document [data-callout-content="true"] {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.wordgard-document [data-callout-content="true"] > :first-child {
+  margin-top: 0;
+}
+.wordgard-document [data-callout-content="true"] > :last-child {
+  margin-bottom: 0;
+}
+.wordgard-document [data-callout-content="true"] [data-pages-callout="true"] {
+  margin: 0.65rem 0;
+}
+
+/* Floating tone/icon picker popover attached to document.body */
+.pages-callout-menu {
+  position: fixed;
+  z-index: 60;
+  width: 248px;
+  padding: 8px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--popover);
+  color: var(--popover-foreground);
+  box-shadow: var(--shadow-popover);
+  font-family: var(--font-sans);
+  font-size: 12px;
+}
+.pages-callout-menu-group + .pages-callout-menu-group {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+.pages-callout-menu-heading {
+  margin-bottom: 6px;
+  padding: 0 2px;
+  color: var(--muted-foreground);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+.pages-callout-tone-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+}
+.pages-callout-tone-option {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--popover-foreground);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.pages-callout-tone-option:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.pages-callout-tone-option[aria-checked="true"] {
+  border-color: var(--border);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.pages-callout-tone-option:focus-visible,
+.pages-callout-icon-option:focus-visible,
+.pages-callout-icon-text:focus-visible,
+.pages-callout-unwrap:focus-visible {
+  outline: 1px solid var(--ring);
+  outline-offset: 0;
+}
+.pages-callout-menu-swatch {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: var(--radius-sm);
+  background: var(--muted);
+  color: var(--muted-foreground);
+  font-size: 12px;
+  flex-shrink: 0;
+}
+.pages-callout-tone-option[data-callout-tone="info"] .pages-callout-menu-swatch {
+  background: color-mix(in srgb, var(--sev-info) 16%, transparent);
+  color: color-mix(in oklab, var(--sev-info) 74%, var(--foreground));
+}
+.pages-callout-tone-option[data-callout-tone="success"] .pages-callout-menu-swatch {
+  background: color-mix(in srgb, var(--sev-ok) 16%, transparent);
+  color: var(--success, color-mix(in oklab, var(--sev-ok) 68%, var(--foreground)));
+}
+.pages-callout-tone-option[data-callout-tone="warning"] .pages-callout-menu-swatch {
+  background: color-mix(in srgb, var(--sev-warn) 16%, transparent);
+  color: var(--warning, color-mix(in oklab, var(--sev-warn) 58%, var(--foreground)));
+}
+.pages-callout-tone-option[data-callout-tone="destructive"] .pages-callout-menu-swatch {
+  background: color-mix(in srgb, var(--sev-error) 16%, transparent);
+  color: color-mix(in oklab, var(--sev-error) 82%, var(--foreground));
+}
+.pages-callout-tone-option[data-callout-tone="accent"] .pages-callout-menu-swatch {
+  background: color-mix(in srgb, var(--primary) 16%, transparent);
+  color: var(--primary);
+}
+.pages-callout-icon-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pages-callout-icon-option,
+.pages-callout-icon-text {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 26px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--popover-foreground);
+  font: inherit;
+  cursor: pointer;
+}
+.pages-callout-icon-option {
+  width: 26px;
+  padding: 0;
+  font-size: 14px;
+}
+.pages-callout-icon-text {
+  padding: 0 7px;
+  font-size: 11px;
+  font-weight: 500;
+}
+.pages-callout-icon-option:hover,
+.pages-callout-icon-text:hover {
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.pages-callout-icon-option[aria-checked="true"],
+.pages-callout-icon-text[aria-checked="true"] {
+  border-color: var(--border);
+  background: var(--accent);
+  color: var(--accent-foreground);
+}
+.pages-callout-menu-footer {
+  margin-top: 8px;
+  padding-top: 6px;
+  border-top: 1px solid var(--border);
+}
+.pages-callout-unwrap {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 28px;
+  padding: 4px 6px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: transparent;
+  color: var(--destructive);
+  font: inherit;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+}
+.pages-callout-unwrap:hover {
+  background: color-mix(in srgb, var(--sev-error) 10%, transparent);
+}

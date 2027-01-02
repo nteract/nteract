@@ -135,10 +135,10 @@ test("markdownlessNode names unknown types and unknown parents, never known ones
   assert.equal(markdownlessNode(plain.blocks[orderedBlockIds(plain)[0]]), null);
   const nested = withUnknown(
     "Before\n\nAfter",
-    { type: "paragraph", parents: ["callout"], attrs: {}, isEmbed: false },
+    { type: "paragraph", parents: ["future-box"], attrs: {}, isEmbed: false },
     (text) => text.indexOf("After") - 1,
   );
-  assert.equal(markdownlessNode(nested.doc.blocks[nested.id]), "callout");
+  assert.equal(markdownlessNode(nested.doc.blocks[nested.id]), "future-box");
   const nodes = nodeAddresses(nested.doc, nested.id);
   assert.throws(
     () =>

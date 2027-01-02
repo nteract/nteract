@@ -2,6 +2,7 @@
 // the refusal agent writes get, and the literal escaping imports and exports
 // use. Works on source text and markdown-it block tokens only.
 import { inlineEquation, installMathRules } from "./markdown-math.ts";
+import { installCalloutRules } from "./markdown-callout.ts";
 import MarkdownIt from "markdown-it";
 import { NOTE_ID } from "./footnote-ref.ts";
 import { ICON_TAG } from "./icon-nodes.ts";
@@ -21,7 +22,11 @@ export type UnsupportedMarkdownLocation = {
   column: number;
   excerpt: string;
 };
-export type BlockTokenLike = { type: string; map?: [number, number] | null };
+export type BlockTokenLike = {
+  type: string;
+  map?: [number, number] | null;
+  meta?: Record<string, unknown> | null;
+};
 
 // Comments still refuse equation syntax. Their refusal recognizes these forms:
 // - A `$$` at a line start, after optional spaces, opens display math.
@@ -74,6 +79,7 @@ const blockTokenizer = new MarkdownIt("commonmark", {
   .enable("table")
   .disable(["inline", "text_join"]);
 installMathRules(blockTokenizer);
+installCalloutRules(blockTokenizer);
 const MASKED = "\u0000";
 
 const isAsciiPunctuation = (code: number) =>
@@ -231,7 +237,12 @@ export function scanMarkdown(
       (!includeMath && token.type === "pages_display_math")
     )
       masked.fill(1, start, end);
-    else if (token.type === "inline") inline.push([start, end, false]);
+    else if (token.type === "pages_callout_open" && token.meta?.singleLine) {
+      const openEnd = Number(token.meta.openEnd ?? 0);
+      const closeStart = Number(token.meta.closeStart ?? 0);
+      if (openEnd > 0) masked.fill(1, start, Math.min(end, start + openEnd));
+      if (closeStart > 0) masked.fill(1, Math.min(end, start + closeStart), end);
+    } else if (token.type === "inline") inline.push([start, end, false]);
     else if (token.type === "table_open")
       for (let line = token.map[0]; line < token.map[1]; line++) {
         if (line === token.map[0] + 1) continue; // the delimiter row
@@ -516,7 +527,7 @@ const CONSTRUCTS: Record<UnsupportedConstruct, { name: string; advice: string }>
   html: {
     name: "HTML",
     advice:
-      'Use Markdown or allowlisted components (<span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Sparkline channel="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <Badge text="..." color="..." />, <Badge channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
+      'Use Markdown or allowlisted components (<Callout tone="info|success|warning|destructive|accent" icon="...">...</Callout>, <span data-text-color="green">, <mark data-color="...">, <Icon name="..." color="..." />, <Sparkline source="..." column="..." />, <Sparkline channel="..." />, <Stat source="..." column="..." />, <Stat channel="..." />, <Text channel="..." />, <Badge text="..." color="..." />, <Badge channel="..." />, <User id="..." />, <Agent slug="..." owner="..." />, and <br> in tables). To keep a tag as text, put it in a code span or escape < as \\<.',
   },
 };
 

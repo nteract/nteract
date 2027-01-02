@@ -152,7 +152,7 @@ test("a last block this build draws lossily gets a new block after it instead", 
     const at = d.blocks[id].richText.indexOf("After") - 1;
     A.splitBlock(d, textPath(id), at, {
       type: new A.ImmutableString("paragraph"),
-      parents: [new A.ImmutableString("callout")],
+      parents: [new A.ImmutableString("future-box")],
       attrs: {},
       isEmbed: false,
     });

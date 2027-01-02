@@ -21,6 +21,7 @@ import {
   readVisibleText,
 } from "./native-read.ts";
 import { ListItemIcon, parseIconParam } from "./icon-nodes.ts";
+import { calloutAttrsOf } from "./callout-nodes.ts";
 import { Alignment, CodeBlockLanguage, TaskChecked } from "./wordgard-doc.ts";
 import { blockMarkdown } from "./richtext-page.ts";
 import { addressIndex, addressKind } from "./addresses.ts";
@@ -449,6 +450,15 @@ function ownNodeFields(
       return { attrs: { tex: readVisibleText(node) } };
     case "code-block":
       return { attrs: { language: String(node.mark(CodeBlockLanguage) ?? "") } };
+    case "callout": {
+      const attrs = calloutAttrsOf(node);
+      return {
+        attrs: {
+          tone: attrs.tone ?? "neutral",
+          ...(attrs.icon ? { icon: attrs.icon } : {}),
+        },
+      };
+    }
     case "task-list": {
       const checked: boolean[] = [];
       readChildren(node).forEach((item) => checked.push(item.mark(TaskChecked) === true));
@@ -740,7 +750,7 @@ function projectedBody(node: Node, live?: LiveRead) {
     const view = readViewNode(node.tag.param);
     if (view) return live?.channels(view.view_id) ?? {};
   }
-  if (type === "paragraph" || type === "heading") {
+  if (type === "paragraph" || type === "heading" || type === "callout") {
     const annotated = annotatedMarkdown(node, (component) =>
       displayComment(live?.display(component) ?? { display: null }),
     );

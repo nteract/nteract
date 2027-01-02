@@ -81,6 +81,7 @@ const stamped = (features) =>
 
 test("today's registry: strikethrough, horizontal rules, dataframes, views and the preserved-block conversion", () => {
   assert.deepEqual(BUILD_FEATURES, [
+    "callout",
     "comment-agent",
     "comment-cells",
     "comment-quote",
@@ -113,6 +114,7 @@ test("today's registry: strikethrough, horizontal rules, dataframes, views and t
       ["view", "view"],
       ["icon", "icons"],
       ["component", "components"],
+      ["callout", "callout"],
     ],
   );
 });

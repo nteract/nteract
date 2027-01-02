@@ -900,7 +900,7 @@ test("two concurrent repairs of a stray cell can leave adjusted nesting the next
 
 test("repair leaves a block with content from a newer build exactly as it is", () => {
   const spans = ADJUSTED_NESTING_CASES["repeated table"]();
-  spans.splice(1, 0, marker("callout", []), { type: "text", value: "future" });
+  spans.splice(1, 0, marker("future-box", []), { type: "text", value: "future" });
   const { doc, id } = pageWithSpans(spans);
   const before = readAll(doc, id, "newer", { lossy: true });
   assert.equal(before.decoded.newer, true);

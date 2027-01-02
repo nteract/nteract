@@ -27,6 +27,8 @@ import {
   listIsActive,
   canAddMarkInRange,
 } from "wordgard/command";
+import { Callout } from "../model/callout-nodes.ts";
+import { toggleCallout } from "./wordgard-callouts.ts";
 import { history, undo, redo, undoDepth, redoDepth } from "wordgard/history";
 import { tables, addRow, addColumn, deleteRow, deleteColumn } from "wordgard/table";
 import {
@@ -228,6 +230,7 @@ export type EditorFormatSnapshot = ColorState & {
   bullet: boolean;
   ordered: boolean;
   task: boolean;
+  callout: boolean;
   uploadPreview?: boolean;
   focused?: boolean;
   bold?: boolean;
@@ -1405,6 +1408,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
         bullet: listIsActive(BulletList)(state),
         ordered: listIsActive(OrderedList.of(1))(state),
         task: listIsActive(TaskList)(state),
+        callout: !!state.sel.head.matchingParent((node) => node.type === Callout.type),
       };
       const textColor = selectionTextColor(state);
       snapshot.textColor = textColor.color;
@@ -1761,6 +1765,7 @@ export function WordgardEditor(props: WordgardEditorProps) {
       } else if (marks[name]) Command.dispatch(editor, toggleMark, marks[name]);
       else if (name === "undo" || name === "redo")
         Command.dispatch(editor, name === "undo" ? undo : redo);
+      else if (name === "callout") Command.dispatch(editor, toggleCallout);
       else if (["bullet", "ordered", "task"].includes(name))
         Command.dispatch(
           editor,

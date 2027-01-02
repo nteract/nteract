@@ -5,6 +5,12 @@ import { InlineIcon, ListItemIcon, formatIconParam, validIconAttrs } from "./ico
 import { normalizeIconColor, normalizeIconName } from "./icon-catalog.ts";
 import { InlineComponent, formatComponentParam } from "./component-nodes.ts";
 import { validComponent } from "./component-catalog.ts";
+import {
+  Callout,
+  calloutTag,
+  normalizeCalloutIcon,
+  normalizeCalloutTone,
+} from "./callout-nodes.ts";
 // Read-only projection of stored spans. Ordinary nodes are Wordgard nodes;
 // unknown containers retain their logical children in a reader-only Plot.
 // Neither this projection nor its source correspondence is an editor document.
@@ -65,6 +71,7 @@ export type ReadKind =
   | "heading"
   | "code-block"
   | "blockquote"
+  | "callout"
   | "aside"
   | "bullet-list"
   | "ordered-list"
@@ -125,6 +132,7 @@ const READ_KINDS: Map<unknown, ReadKind> = new Map([
   [Heading, "heading"],
   [CodeBlock.type, "code-block"],
   [Blockquote.type, "blockquote"],
+  [Callout.type, "callout"],
   [Aside.type, "aside"],
   [BulletList.type, "bullet-list"],
   [OrderedList, "ordered-list"],
@@ -275,6 +283,16 @@ function descriptor(type: string, attrs: ReadAttrs = {}): ReadDescriptor {
       return { tag: DisplayMath };
     case "blockquote":
       return { tag: Blockquote };
+    case "callout": {
+      const tone = attrs.tone != null ? normalizeCalloutTone(String(attrs.tone)) : null;
+      const icon = attrs.icon != null ? normalizeCalloutIcon(String(attrs.icon)) : null;
+      return {
+        tag: calloutTag({
+          ...(tone && tone !== "neutral" ? { tone } : {}),
+          ...(icon ? { icon } : {}),
+        }),
+      };
+    }
     case "aside":
       return { tag: Aside };
     case "unordered-list-item": {

@@ -1078,7 +1078,7 @@ test("the binding refuses writes to a block decode couldn't draw as stored", () 
     const at = d.blocks.one.richText.indexOf("After") - 1;
     A.splitBlock(d, textPath("one"), at, {
       type: new A.ImmutableString("paragraph"),
-      parents: [new A.ImmutableString("callout")],
+      parents: [new A.ImmutableString("future-box")],
       attrs: {},
       isEmbed: false,
     });

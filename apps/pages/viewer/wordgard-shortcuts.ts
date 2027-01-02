@@ -27,6 +27,7 @@ import {
   Strong,
 } from "./wordgard-model.ts";
 import { taskListInputRule } from "./wordgard-task-lists.ts";
+import { calloutInputRule } from "./wordgard-callouts.ts";
 
 export type Mark = import("wordgard/doc").Mark;
 export type PlotTag = import("wordgard/doc").Plot.Tag;
@@ -246,6 +247,7 @@ const orderedParagraphPrefix = InputRule.define({
 export const blockInputRules = [
   heading.createOnHash,
   blockquote.createOnGT,
+  calloutInputRule,
   taskListInputRule,
   bulletList.createOnDash,
   bulletList.createOnAsterisk,

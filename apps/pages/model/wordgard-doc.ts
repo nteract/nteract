@@ -16,6 +16,15 @@ import {
   parseComponentParam,
 } from "./component-nodes.ts";
 import { validComponent } from "./component-catalog.ts";
+import {
+  Callout,
+  CalloutIconMark,
+  CalloutToneMark,
+  calloutAttrsOf,
+  calloutTag,
+  normalizeCalloutIcon,
+  normalizeCalloutTone,
+} from "./callout-nodes.ts";
 // Adapted from rgbkrk/wordgard-automerge c9c6ea8 (BSD-3-Clause); see
 // viewer/WORDGARD-NOTICE.
 // The Pages document model: the Wordgard schema (node and mark types), the
@@ -520,6 +529,9 @@ export const elements = [
   PagesUnknownBlock,
   PagesUnknownEmbed,
   Aside,
+  Callout,
+  CalloutToneMark,
+  CalloutIconMark,
   Table,
   TableRow,
   Cell,
@@ -549,6 +561,9 @@ export {
   Strikethrough,
   Code,
   Blockquote,
+  Callout,
+  CalloutToneMark,
+  CalloutIconMark,
   ListItem,
   OrderedList,
   BulletList,
@@ -752,6 +767,18 @@ function descriptor(type: string | null, attrs: Attributes = {}): { tag: Tag; ou
       return { tag: DisplayMath };
     case "blockquote":
       return { tag: Blockquote };
+    case "callout": {
+      // Decode tolerantly: a future tone or icon never turns a callout's prose
+      // into an unreadable notice.
+      const tone = attrs.tone != null ? normalizeCalloutTone(String(attrs.tone)) : null;
+      const icon = attrs.icon != null ? normalizeCalloutIcon(String(attrs.icon)) : null;
+      return {
+        tag: calloutTag({
+          ...(tone && tone !== "neutral" ? { tone } : {}),
+          ...(icon ? { icon } : {}),
+        }),
+      };
+    }
     case "aside":
       return { tag: Aside };
     case "unordered-list-item": {
@@ -1284,7 +1311,12 @@ export function encode(doc: { content: readonly Node[] }): A.Span[] {
     } else if (node.type === DisplayMath.type) {
       type = "display-math";
     } else if (node.type === Blockquote.type) type = "blockquote";
-    else if (node.type === Aside.type) type = "aside";
+    else if (node.type === Callout.type) {
+      type = "callout";
+      const parsed = calloutAttrsOf(node);
+      if (parsed.tone) attrs.tone = parsed.tone;
+      if (parsed.icon) attrs.icon = parsed.icon;
+    } else if (node.type === Aside.type) type = "aside";
     else if (node.type === ListItem.type && listType) {
       type = listType;
       if (listType === "task-list-item") {

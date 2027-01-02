@@ -66,6 +66,11 @@
       "id": "components",
       "description": "Trusted inline components: an embed with a component name and flat string attributes, drawn by Pages itself. One feature covers every component; a build that knows the feature but not a name draws a placeholder.",
       "blocks": ["component"]
+    },
+    {
+      "id": "callout",
+      "description": "Editable Callout block containers holding native rich-text blocks with optional semantic tone and Lucide icon.",
+      "blocks": ["callout"]
     }
   ]
 }

@@ -127,11 +127,20 @@ function viewsAsText(html: string, parser: DOMParser): string {
   if (
     !html.includes(VIEW_ATTR) &&
     !/data-pages-tex/i.test(html) &&
-    !html.includes("data-pages-component")
+    !html.includes("data-pages-component") &&
+    !html.includes("data-pages-callout")
   )
     return html;
   const doc = parser.parseFromString(html, "text/html");
   const figures = doc.body.querySelectorAll(`figure[${VIEW_ATTR}]`);
+  for (const callout of [...doc.body.querySelectorAll("div[data-pages-callout]")].reverse()) {
+    for (const control of callout.querySelectorAll(
+      ":scope > .pages-callout-badge, :scope > .pages-callout-style-trigger",
+    ))
+      control.remove();
+    const content = callout.querySelector(":scope > [data-callout-content]");
+    callout.replaceWith(...(content ? content.childNodes : callout.childNodes));
+  }
   for (const equation of doc.body.querySelectorAll("[data-pages-tex]")) {
     const tex = equation.getAttribute("data-pages-tex") ?? "";
     if (equation.localName === "div") {

@@ -42,6 +42,8 @@ export type TextTraceEntry = import("./replace-match.ts").TextTraceEntry;
 export type BlockSpan = Extract<A.Span, { type: "block" }>;
 export type NormalizedAttrValue = boolean | number | string | null;
 export type ValidatedNodeChange = { type?: string; attrs: Record<string, NormalizedAttrValue> };
+export const directNodeMarker: unique symbol = Symbol("directNodeMarker");
+export type DirectNodeScope = { outerAt: number; start: number; end: number };
 export type SetNodeInput = {
   type?: unknown;
   attrs?: unknown;
@@ -52,6 +54,7 @@ export type SetNodeInput = {
   all?: unknown;
   [key: string]: unknown;
   [withinListItem]?: ListItemScope;
+  [directNodeMarker]?: DirectNodeScope;
 };
 
 /** Top-level fields set_node refuses, each with the typed field to use. */
@@ -102,7 +105,8 @@ function attrValue(name: string, value: unknown): NormalizedAttrValue {
     return language;
   }
   if (spec.type === "icon") {
-    if ((value === null || value === "none") && spec.nullable) return null;
+    if (value === null && spec.nullable) return null;
+    if (value === "none" && spec.nullable) return "none";
     const normalized = normalizeIconName(value);
     if (!normalized)
       throw invalidAttr(
@@ -275,21 +279,22 @@ export function planSetNode(
   let end: number;
 
   let index: number;
-  if (input[withinListItem] && input.match_text === undefined) {
+  if ((input[withinListItem] || input[directNodeMarker]) && input.match_text === undefined) {
+    const label = input[withinListItem] ? "a list item" : "this node";
     for (const field of ["context_before", "context_after", "occurrence", "all"]) {
       if (input[field] !== undefined)
         throw refused(
           "field_invalid",
-          `set_node on a list item without match_text does not take ${field}`,
+          `set_node on ${label} without match_text does not take ${field}`,
           field,
         );
     }
-    const item = input[withinListItem];
+    const item = input[withinListItem] ?? input[directNodeMarker]!;
     if (item.outerAt === null || item.outerAt === undefined)
       throw refused("node_type_mismatch", "This list item has no editable item marker", "node_id");
     index = markerIndexAt(spans, item.outerAt);
     if (index < 0)
-      throw refused("node_type_mismatch", "This list item has no editable item marker", "node_id");
+      throw refused("node_type_mismatch", "This node has no editable block marker", "node_id");
     start = item.start;
     end = item.end;
   } else {
@@ -342,7 +347,11 @@ export function planSetNode(
       column[found.stored] = value;
       continue;
     }
-    if (value === null) {
+    if (
+      value === null ||
+      (target === "unordered-list-item" && found.stored === "icon" && value === "none") ||
+      (target === "callout" && found.stored === "tone" && value === "neutral")
+    ) {
       delete attrs[found.stored];
       if (target === "unordered-list-item" && found.stored === "icon") delete attrs.icon_color;
     } else attrs[found.stored] = typeof value === "string" ? new A.ImmutableString(value) : value;
